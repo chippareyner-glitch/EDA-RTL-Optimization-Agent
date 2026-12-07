@@ -1,0 +1,11 @@
+# Expanded by SynthEvaluator; both candidates receive exactly the same mapping.
+read_verilog -sv @RTL@
+hierarchy -check -top @TOP@
+synth -flatten -top @TOP@ -noabc
+check -assert
+dfflibmap -liberty @LIB@
+abc -liberty @LIB@
+clean
+read_liberty -lib @LIB@
+tee -o area.json stat -json -liberty @LIB@ @TOP@
+write_json mapped.json

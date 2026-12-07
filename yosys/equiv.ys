@@ -1,0 +1,39 @@
+# Independent elaboration isolates helper module namespaces between designs.
+read_verilog -sv @GOLD@
+hierarchy -check -top @TOP@
+proc
+flatten
+memory_map
+opt_dff -keepdc
+opt_clean
+check -assert
+rename @TOP@ reference
+write_json reference.json
+design -stash reference_design
+
+read_verilog -sv @CANDIDATE@
+hierarchy -check -top @TOP@
+proc
+flatten
+memory_map
+opt_dff -keepdc
+opt_clean
+check -assert
+rename @TOP@ candidate
+write_json candidate.json
+design -stash candidate_design
+design -copy-from reference_design reference
+design -copy-from candidate_design candidate
+write_rtlil pair.il
+# PROOF
+@BMC@
+read_rtlil pair.il
+@EXPOSE@
+miter -equiv -flatten reference candidate comparison
+hierarchy -top comparison
+@SEQ_PREP@
+opt_expr -keepdc
+opt_merge
+opt_clean
+@FRAIG@
+tee -o proof.txt sat -verify @SAT_MODE@ -set-def-inputs @INIT_MODE@ -prove trigger 0 @MAXSTEPS@ -show-ports comparison

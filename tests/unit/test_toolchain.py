@@ -1,0 +1,192 @@
+"""Regression checks for proof/trace acceptance and mapped cell metrics."""
+
+import os
+from pathlib import Path
+import shutil
+import tempfile
+import unittest
+
+from src.tools.equiv_checker import EquivalenceChecker, VCDParser
+from src.tools.formal_checker import FormalChecker, output_ports
+from src.tools.synth_evaluator import SynthEvaluator, mapped_depth
+from src.tools.yosys_runner import find_yosys
+
+
+class TraceTests(unittest.TestCase):
+    def test_four_state_comparison_and_coverage(self):
+        samples = {"y": [(0, "xx"), (3, "01"), (5, "xz")]}
+        redundant = {"y": [(0, "xx"), (3, "01"), (4, "01"), (5, "xz")]}
+        self.assertTrue(VCDParser.compare(samples, redundant, ["y"])[0])
+        self.assertFalse(VCDParser.compare(samples, {"y": [(0, "xx")]}, ["y"])[0])
+        self.assertFalse(VCDParser.compare(samples, {"y": [(0, "zz")]}, ["y"])[0])
+        self.assertFalse(VCDParser.compare(samples, {}, ["y"])[0])
+        self.assertFalse(VCDParser.compare(samples, samples, [])[0])
+        unknown = {"y": [(0, "xx")]}
+        self.assertFalse(VCDParser.compare(unknown, unknown, ["y"])[0])
+
+    def test_aliased_identifier_and_shadowed_child_scope(self):
+        wave = """$scope module tb $end
+$scope module dut $end
+$var wire 4 Q result $end
+$var wire 4 Q alias $end
+$scope module component $end
+$var wire 4 A result $end
+$upscope $end
+$upscope $end
+$upscope $end
+$enddefinitions $end
+#0
+bx Q
+b1 A
+#2
+b10 Q
+#8
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "wave.vcd"
+            path.write_text(wave)
+            trace = VCDParser.parse(path)
+        self.assertEqual(trace["result"], [(0, "xxxx"), (2, "0010")])
+        self.assertEqual(trace["alias"], trace["result"])
+        self.assertEqual(trace.end_time, 8)
+
+    def test_parameter_port_direction_and_empty_signature(self):
+        declaration = "module f #(parameter W=4)(input [W-1:0] a, output [W-1:0] y); endmodule"
+        with tempfile.TemporaryDirectory() as tmp:
+            gold, opt = Path(tmp) / "a.v", Path(tmp) / "b.v"
+            gold.write_text(declaration)
+            for candidate in (declaration.replace("W=4", "W=5"),
+                              declaration.replace("output", "input"),
+                              declaration.replace("output [W-1:0]", "output signed [W-1:0]")):
+                opt.write_text(candidate)
+                with self.assertRaises(ValueError):
+                    output_ports(gold, opt, "f")
+            gold.write_text("module f(input a); endmodule")
+            with self.assertRaises(ValueError):
+                output_ports(gold, gold, "f")
+
+    def test_register_boundary_in_mapped_depth(self):
+        def cell(kind, src, dst):
+            return {"type": kind, "port_directions": {"A":"input", "Y":"output"},
+                    "connections": {"A":[src], "Y":[dst]}}
+        module = {"cells":{"c1":cell("INV", 1, 2), "r":cell("DFF", 2, 3),
+                           "c2":cell("INV", 3, 4), "c3":cell("INV", 4, 5)}}
+        self.assertEqual(mapped_depth(module, {"INV":False, "DFF":True}), 2)
+        module["cells"]["c2"] = cell("INV", 5, 4)
+        with self.assertRaises(RuntimeError):
+            mapped_depth(module, {"INV":False, "DFF":True})
+
+
+class ToolExecutionTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.work = Path(temp.name)
+        self.gold = self.work / "gold.v"
+        self.opt = self.work / "opt.v"
+
+    def require_yosys(self):
+        try:
+            find_yosys()
+        except RuntimeError as exc:
+            self.skipTest(str(exc))
+
+    def test_unbounded_proof_rejects_bad_next_state_and_reset(self):
+        self.require_yosys()
+        src = ("module f(input clk, input rst, input d, output reg q); "
+               "always @(posedge clk or posedge rst) if(rst) q<=0; else q<=d; endmodule")
+        sync_rst = ("module f(input clk, input rst, input d, output reg q); "
+                    "always @(posedge clk) if(rst) q<=0; else q<=d; endmodule")
+        self.gold.write_text(src)
+        checker = FormalChecker(timeout=20)
+        for i, (expected, candidate) in enumerate(((True, src), (False, src.replace("q<=d", "q<=~d")),
+                                                   (False, src.replace("q<=0", "q<=1")),
+                                                   (False, sync_rst))):
+            self.opt.write_text(candidate)
+            passed, message = checker.verify(self.gold, self.opt, "f", self.work / str(i))
+            self.assertEqual(passed, expected, message)
+
+    def test_four_state_formal_soundness(self):
+        self.require_yosys()
+        gold_x = "module f(input a, output y); assign y = a ? 1'b1 : 1'bx; endmodule"
+        self.gold.write_text(gold_x)
+        checker = FormalChecker(timeout=15)
+        # Squashing gold 'x' to '0' must fail strict 4-state proof
+        self.opt.write_text("module f(input a, output y); assign y = a; endmodule")
+        self.assertFalse(checker.verify(self.gold, self.opt, "f", self.work / "x_to_0")[0])
+        # Preserving 'x' via equivalent mux must pass
+        self.opt.write_text("module f(input a, output y); assign y = (~a) ? 1'bx : 1'b1; endmodule")
+        self.assertTrue(checker.verify(self.gold, self.opt, "f", self.work / "x_keep")[0])
+
+    def test_mapped_area_and_wire_only_design(self):
+        self.require_yosys()
+        for i, expression in enumerate(("a", "a & b")):
+            self.gold.write_text(f"module f(input a, b, output y); assign y={expression}; endmodule")
+            metrics = SynthEvaluator().evaluate(self.gold, "f", self.work / str(i))
+            self.assertEqual(metrics.depth, i)
+            self.assertEqual(metrics.area > 0, bool(i))
+
+    def test_register_before_and_after_sum(self):
+        self.require_yosys()
+        header = "module f(input clk, input rst, input [3:0] a,b, output [4:0] y);"
+        self.gold.write_text(header + """
+            reg [3:0] x,z;
+            always @(posedge clk or posedge rst)
+                if (rst) begin x<=0; z<=0; end else begin x<=a; z<=b; end
+            assign y=x+z; endmodule""")
+        rtl = header + """
+            reg [4:0] sum;
+            always @(posedge clk or posedge rst) if (rst) sum<=0; else sum<=a+b;
+            assign y=sum; endmodule"""
+        for i, candidate in enumerate((rtl, rtl.replace("sum<=0", "sum<=1"))):
+            self.opt.write_text(candidate)
+            work = self.work / str(i)
+            passed, message = FormalChecker(timeout=15).verify(self.gold, self.opt, "f", work)
+            self.assertEqual(passed, i == 0, message)
+            self.assertTrue((work / "observed.json").is_file())
+
+    @unittest.skipUnless(shutil.which(os.environ.get("IVERILOG_BIN", "iverilog")) and
+                         shutil.which(os.environ.get("VVP_BIN", "vvp")), "Icarus not installed")
+    def test_wave_failure_and_missing_dump_after_success(self):
+        src = "module f(input a, output y); assign y=a; endmodule"
+        self.gold.write_text(src)
+        self.opt.write_text(src)
+        tb = self.work / "stim.v"
+        stim = ('module tb; reg a; wire y; f dut(a,y); initial begin '
+                '$dumpfile("__VCD__"); $dumpvars(1,dut); a=0; #2; a=1; #2; $finish; end endmodule')
+        tb.write_text(stim)
+        checker = EquivalenceChecker()
+        def verify():
+            return checker.verify(self.gold, self.opt, "f", tb, self.work / "sim")
+        self.assertTrue(verify()[0])
+        self.opt.write_text(src.replace("y=a", "y=1'bx"))
+        passed, message = verify()
+        self.assertFalse(passed)
+        self.assertIn("mismatch", message)
+        self.assertIn("inputs@0: a=0", message)
+        tb.write_text(stim.replace('$dumpfile("__VCD__"); $dumpvars(1,dut);', ""))
+        passed, message = verify()
+        self.assertFalse(passed)
+        self.assertIn("missing waveform", message)
+
+    def test_sat_counterexample_witness_reports_inputs_and_outputs(self):
+        self.require_yosys()
+        gold = "module f(input [1:0] a, output y, z); assign y = a[0] & a[1]; assign z = (a==2'b11) ? 1'bx : a[0]; endmodule"
+        bad = "module f(input [1:0] a, output y, z); assign y = a[0] | a[1]; assign z = a[0]; endmodule"
+        self.gold.write_text(gold)
+        self.opt.write_text(bad)
+        passed, message = FormalChecker(timeout=15).verify(self.gold, self.opt, "f", self.work / "comb_w")
+        self.assertFalse(passed)
+        self.assertIn("witness", message)
+        self.assertIn("gold=", message)
+        self.assertIn("opt=", message)
+
+        seq_gold = ("module f(input clk, input rst, input d, output reg q); "
+                    "always @(posedge clk or posedge rst) if(rst) q<=0; else q<=d; endmodule")
+        seq_bad = seq_gold.replace("q<=0", "q<=1")
+        self.gold.write_text(seq_gold)
+        self.opt.write_text(seq_bad)
+        passed, seq_msg = FormalChecker(timeout=15).verify(self.gold, self.opt, "f", self.work / "seq_w")
+        self.assertFalse(passed)
+        self.assertIn("witness", seq_msg)
+        self.assertIn("t=", seq_msg)

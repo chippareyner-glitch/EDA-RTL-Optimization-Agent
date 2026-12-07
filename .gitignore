@@ -1,0 +1,23 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.env
+.venv
+.yosys-venv/
+env/
+venv/
+ENV/
+
+# Output and logs
+output/*
+!output/.gitkeep
+*.log
+*.ys.log
+temp/
+
+# Yosys temporary files
+*.il
+*.dot
+*.json.raw
