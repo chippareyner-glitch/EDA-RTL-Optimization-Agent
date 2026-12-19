@@ -6,6 +6,7 @@ import shutil
 import tempfile
 import unittest
 
+from src.optimizer.rtlil_arith import generate_rtlil_candidate
 from src.tools.equiv_checker import EquivalenceChecker, VCDParser
 from src.tools.formal_checker import FormalChecker, output_ports
 from src.tools.synth_evaluator import SynthEvaluator, mapped_depth
@@ -90,6 +91,65 @@ class ToolExecutionTests(unittest.TestCase):
             find_yosys()
         except RuntimeError as exc:
             self.skipTest(str(exc))
+
+    @unittest.skipUnless(shutil.which(os.environ.get("IVERILOG_BIN", "iverilog")) and
+                         shutil.which(os.environ.get("VVP_BIN", "vvp")), "Icarus not installed")
+    def test_native_multiplier_preserves_four_state_and_reuses_elaboration(self):
+        self.require_yosys()
+        source = """module f(input [2:0] x, input [1:0] k, output [4:0] result);
+    wire [4:0] row0 = {3'b0, (k & {2{x[0]}})};
+    wire [4:0] row1 = {2'b0, (k & {2{x[1]}}), 1'b0};
+    wire [4:0] row2 = {1'b0, (k & {2{x[2]}}), 2'b0};
+    assign result = (row0 + row1) + row2;
+endmodule
+"""
+        cache = {}
+        for folder in ("first", "repeat"):
+            candidate = generate_rtlil_candidate(
+                source, source, "f", "native-multiplier", self.work / folder,
+                elaboration_cache=cache,
+            )
+        self.assertEqual(1, len(cache))
+        self.assertIn("Reused elaboration", (self.work / "repeat" / "elab.log").read_text())
+        self.assertIn("x * k", candidate)
+        wrong_shift = source.replace("{1'b0, (k & {2{x[2]}}), 2'b0}", "{2'b0, (k & {2{x[2]}}), 1'b0}")
+        with self.assertRaisesRegex(ValueError, "No matching unsigned"):
+            generate_rtlil_candidate(
+                wrong_shift, wrong_shift, "f", "native-multiplier", self.work / "wrong_shift",
+                elaboration_cache=cache,
+            )
+        self.assertEqual(2, len(cache))
+
+        self.gold.write_text(source)
+        self.opt.write_text(candidate)
+        tb = self.work / "tb.v"
+        tb.write_text("""module tb;
+    reg [2:0] x;
+    reg [1:0] k;
+    wire [4:0] result;
+    f dut(x, k, result);
+    function automatic decode(input [1:0] value);
+        case (value)
+            0: decode = 1'b0;
+            1: decode = 1'b1;
+            2: decode = 1'bx;
+            3: decode = 1'bz;
+        endcase
+    endfunction
+    initial begin
+        $dumpfile("__VCD__");
+        $dumpvars(1, dut);
+        for (integer n = 0; n < 1024; n = n+1) begin
+            for (integer i = 0; i < 3; i = i+1) x[i] = decode(n >> (2*i));
+            for (integer i = 0; i < 2; i = i+1) k[i] = decode(n >> (2*(i+3)));
+            #1;
+        end
+        $finish;
+    end
+endmodule
+""")
+        passed, message = EquivalenceChecker().verify(self.gold, self.opt, "f", tb, self.work / "sim")
+        self.assertTrue(passed, message)
 
     def test_unbounded_proof_rejects_bad_next_state_and_reset(self):
         self.require_yosys()

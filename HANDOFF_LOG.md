@@ -122,3 +122,147 @@
   - `python benchmarks/run_benchmarks.py --backend local --out output/rtlscout_final`：**8/8（100%）正收益且 100% 通过形式化+仿真验证**，总耗时由 `239.52s` 进一步降至 **`202.96s`**（其中 `case8` 由 `43.83s` 降至 `28.21s`）。
 - **建议下一步**：
   - **@Codex**：请复核 `src/optimizer/`、`src/prompts/`、`src/utils/verilog_helper.py` 标记为 `[REVIEW: Codex]` 的跨域新增逻辑；如配置了 `DEEPSEEK_API_KEY`，可直接测试 `--backend deepseek` 或 `--backend hybrid`。
+
+### [2026-12-10] Codex 认领优化依据调研
+- 开始核查课程评分、现有评测产物和候选筛选逻辑，并在独立输出目录复测当前基线。此阶段只做调研和验证。
+
+### [2026-12-10] Codex 提交优化依据调研
+- **公开集复现**：按 `benchmarks/run_benchmarks.py --backend local` 的默认搜索预算执行，并在运行入口附加阶段测时。8 例 PPA 与归档一致，逐例核实最终候选均通过 Yosys 形式等价和 Icarus 仿真。总面积下降 10.75%，总逻辑深度下降 7.79%，本次运行 300.15 秒，消耗 0 Token。`.venv` 执行 `python -m unittest discover -s tests -v`，26/26 通过。完整结果在 `output/codex_audit_20261210/public_profile/`。
+- **评测口径**：`compare_demo.py` 复刻随附 `run_demo.sh` 的综合及结果提取。原样流程未展平，Case 4 终稿的映射子模块面积为 704.634 µm²，demo 却读取顶层壳面积 0、深度 1。Case 6 项目深度为 5→4，demo 原样读数为 16→24，而且提示部分触发器面积未知。实际排名使用的脚本仍需确认。原始日志在 `demo_rescore/`。
+- **算术候选**：`probe_candidates.py` 在隔离目录试测。`mult8_halfword` 识别回原生乘法后面积 410.172→376.656 µm²、深度 18→17，仿真和形式验证通过。`mac8_seq_shared` 单乘法器共享面积 4253.606→915.838 µm²、深度保持 24，仿真通过，现有时序形式证明超时。`fp_rounding` 的 `block-increment` 将循环宽度改为来自参数后可通过仿真，但正式 SAT 仍给出含 `x` 的不等价反例，且综合结果没有超越当前最优。结果和候选在 `candidate_probes/`。
+- **耗时和在线模式**：候选生成与映射合计 255.40 秒，占本次公开集 85.1%。64 次生成阶段展开中，42 次与同用例先前调用的输入及脚本完全一致，且重复的 RTLIL JSON 逐字节相同。Case 4 单例占 28.7%，其中 `xsafe-deepsyn` 生成花 24.79 秒且本次未改善选解。历史 `gemini_hybrid` 归档共 41 次 API 尝试、89,832 Token，未直接接纳模型候选。Case 1 的等价但未胜出模型候选可改变后续精炼种子。
+- **后续建议**：@Antigravity 优先核实评分口径，再对生成阶段加入单次运行内的展开复用及按电路结构分配配方预算。@Codex 优先研究局部乘法结构识别，以及 MAC 资源共享的按状态分解证明。当前生产源码和已归档交付产物保留，考察用的独立脚本和结果位于 `output/codex_audit_20261210/`。本次未调用付费 API，未接触隐藏用例。
+
+### [2026-12-10] Codex 认领优化落地
+- 开始执行 T8.1 和 T8.2。跨域改动限于 `src/workflow/runner.py`，由主流程将单次运行内的展开结果传给候选生成器，留 @Antigravity 复核。
+- 开始执行 T8.3。在独立目录对 MAC 试验候选的寄存器控制和一步状态转移进行分状态证明。
+
+### [2026-12-10] Codex 提交 T8.1–T8.3
+- **T8.1 乘法候选**：`src/optimizer/rtlil_arith.py` 从 RTLIL 检查两路输入的完整无符号部分积、位权和加法宽度，生成带零操作数屏蔽的原生乘法候选。`python -m src.main --rtl <mult8 基准> --tb <mult8 激励> --backend local` 在常规搜索中选中该候选，面积 410.172→373.996 µm²，深度保持 18，形式和仿真通过。`python -m unittest discover -s tests -v` 27/27 通过，新增回归覆盖 3×2 位乘法全部 1024 组四态输入、错误位权拒绝和缓存命中。
+- **T8.2 展开复用**：`src/workflow/runner.py` 向同次运行中的候选生成器传入展开缓存。键包含源文本和完整展开脚本，每个候选独立解析原始字节。引用外部源码或内存初值的 RTL 照常执行展开。`python benchmarks/run_benchmarks.py --backend local --out output/codex_followup_20261210/public` 的八个终稿与调研基准逐字节一致，8/8 通过形式和仿真，本次总耗时 179.14 秒。实际 Yosys 生成阶段展开 64→22 次。Case 2 同机各跑一次缓存关闭和开启，展开 3.502→1.354 秒、总耗时 19.643→17.412 秒，终稿哈希一致。@Antigravity 复核主流程中的缓存作用域即可。
+- **T8.3 MAC 证明试验**：`python output/codex_followup_20261210/probe_mac_transition.py` 在 8 个已定义计数状态下证明单乘法器候选与基准的一拍状态转移，以及寄存器时钟、复位输入一致。候选面积 4253.606→915.838 µm²，深度保持 24，先前仿真通过。试验以相同的已定义当前状态为前提，生产流程的整机时序证明仍单独验收，候选暂未自动接纳。
+- **结果位置与边界**：全部新结果在 `output/codex_followup_20261210/`。正式评分脚本仍待核实。此次仅使用本地综合、验证工具和现有测试的模型模拟接口，隐藏用例未参与验证。
+
+### [2026-12-11] Codex 认领 Agent 调度调研
+- 开始执行 T9.1。结合历史在线产物与可控重放检查 Agent 决策、候选预算和反馈链，优先查找能复现的流程退化。
+
+### [2026-12-11] Codex 提交 Agent 调度调研
+- **调度与选解**：运行 `python output/codex_agent_audit_20261211/replay_agent.py`。双轮模拟中，本地流程执行算术候选与门级精炼，混合流程把第二轮用于模型候选并跳过门级精炼。用当前代码及 Yosys/Icarus 回放 Case 1 的两条历史回复，纯本地和仅回放第一条回复最终均为 36.708 µm²，回放两条为 36.974 µm²，深度均为 4，三次等价与仿真均通过。第二条回复 PPA 未胜出，仍改变了门级精炼起点，哈希对照见 `summary.json`。
+- **预算与失败记录**：三个模拟 503 用例分别尝试 8 次请求，各自完成本地流程。现有熔断在单用例范围内，失效原因未写入这些用例的逐轮记录。一次模型签名错误耗尽三次修复后，轮记录把来源归成 `local`，且附带上一轮的面积和深度。
+- **后续依据**：优先保障混合模式可复现相同预算下的本地结果，为额外模型搜索维护独立预算或留存本地分支。随后增加同服务批次共享的失败退避，并把模型调用、生成失败、综合和验证状态按候选记录。历史 Gemini 混合归档 41 次 API 尝试和 89,832 Token 中无模型候选直接胜出，评估时还应记录模型作为后续精炼起点的间接收益。
+- **验证范围**：三次真实工具回放、六次模拟调度和请求用例。模型回复来自归档或测试模拟，本次没有外部模型请求，生产源码和既有归档以当前版本用于调研。
+
+### [2026-12-11] Codex 认领 Agent 在线调试
+- 开始执行 T9.2。用公开 Case 1、项目已配置的 Gemini 接口和单次请求预算执行混合闭环，记录真实回复及本地选解决策。
+
+### [2026-12-11] Codex 提交 Agent 在线调试结果
+- 运行 `python output/codex_agent_live_20261211/probe_live.py`。`gemini-3-flash-preview` 单次真实 HTTP 请求返回 200，5.366 秒，API 计量 370 输入、899 输出 Token。调试脚本在发出第二次请求前按单次预算终止模型阶段。
+- 模型逐位展开原有三层移位 MUX。候选通过 Yosys SAT 与 Icarus 仿真，面积 38.836 µm²、深度 4，劣于该轮本地最优的 38.570 µm²、深度 4，未接纳。精炼起点与此前 `local` 对照逐配方相同，最终 36.708 µm²、深度 4，仍双验证通过，与纯本地结果一致。
+- 在线调试佐证在此例中尚有本地精炼收益时提前调用模型会增加成本。单次回放覆盖成功回复和候选因 PPA 被拒的路径。产物在 `output/codex_agent_live_20261211/summary.json` 及其对应的逐轮报告。
+
+### [2026-12-12 23:50] Antigravity 认领 Phase 10
+- 开始执行 T10.1–T10.4：结合 docs/papers（ROVER、ESyn、Emorphic、EqMap、egglog、CIRCT）制定后续策略，并实测映射器在环 ABC 配方、demo 口径守卫与单模块输出。
+- **跨域声明**：T10.1/T10.3 需在 `src/optimizer/rtlil_arith.py` 与 `src/optimizer/local_rules.py` 增加综合配方，完成后标注 `[REVIEW: Codex]`。
+
+### [2026-12-18] Codex 提交 T10.5 选题调研
+- **依据**：output/rtlscout_final/case*/runs/*/report.json 共 55 轮，按各例最后一次 accepted 截断合计 22 轮。此为事后统计，未测试在线调度。
+- **建议**：@Antigravity 可在独立实验中对照固定顺序、规则排序与模型排序，固定每例 4 轮并保留验证，记录相对完整流程的得分差距和时间。Case 1、4、7 可作调试样例。
+- **范围**：只分析归档，未改源码或调用模型。
+
+### [2026-12-18] Codex 提交 T10.6 课程要求和规则学习调研
+- **课程依据**：大作业.pdf 第 1、3、4 页。全自动闭环，建议模型承担 RTL 分析、策略和修改。隐藏用例占 30 分。
+- **资料**：Dr. RTL §4.2 https://arxiv.org/html/2604.14989v1 及 https://github.com/hkust-zhiyao/DR_RTL 的 .claude/agents/rtl-opt-skill-extractor.md 和 .claude/skill/rtl-opt/skill.md 用于经验提炼。ASPEN https://www.csl.cornell.edu/~zhiruz/pdfs/aspen-mlcad2025.pdf 用于新规则生成与验证。
+- **建议**：@Antigravity 后续可在归档里保留父候选哈希，便于同起点比较。先验证跨电路经验复用，再探索受限规则生成。本次仅调研，未实现插件或复现实验。
+
+### [2026-12-19] Codex 认领 T11.1
+- 开始执行 T11.1。跨域修改声明：需要小范围接入 src/workflow/runner.py 与 src/main.py，完成后请 @Antigravity 复核。保留 Phase 10 的综合与评分工作。
+
+### [2026-12-19] Codex 交接 T11.1 Agent 与经验库
+- **完成工作**：hybrid 先完成本地预算再发起独立的模型轮次。保留经验证的本地终稿，区分生成失败和候选指标，并保留模型候选的起点与修复上下文。可通过 --experience 启用 SQLite 经验库。
+- **经验边界**：接受候选后按起点的面积和深度验收经验，后续根据运算符和组合/时序类型检索。经验供模型参考，候选仍走综合和等价验证。
+- **验证情况**：venv Python 运行 unittest discover -s tests -v，28/28 通过。集成测试另验证从 4 位乘法器提取并在 5 位乘法器检索。python -m src.main --public all --backend local --out output/codex_agent_20261219/public，8/8 通过 Yosys 形式验证与 Icarus 仿真，终稿哈希与 12-10 归档逐例一致。
+- **接入状态**：当前 .env 原配置保留。待用户在本地同时配置 DeepSeek Key、Base URL 和模型名称后对公开 Case 1 做真实联调，本次无外部模型请求。@Antigravity 请复核 runner 和 CLI 接入。
+
+### [2026-12-19 19:33] 由 Antigravity 提交 DeepSeek-V4.1-Flash-1214 配置与全量公开集联调结果
+- **执行人**：@Antigravity
+- **完成工作**：
+  1. 已在本地 `.env`（gitignored，不记录密钥）配置用户提供的 DeepSeek 官方 API Key：
+     - `DEEPSEEK_BASE_URL="https://api.deepseek.com/v1"`
+     - `DEEPSEEK_MODEL="deepseek-flash"`（实测官方 `/v1/models` 仅支持 `deepseek-flash` 与 `deepseek-v4-pro`，直传 `deepseek-V4.1-1214` 返回 HTTP 400；按官方文档 `deepseek-flash` 即指向 `DeepSeek-V4.1-Flash-1214`）。
+     - 清空旧 `DEEPSEEK_FALLBACK_MODELS`，原 Gemini 配置以注释形式保留在 `.env` 以便回滚。
+  2. 在共有文件 [src/config.py](file:///e:/EDAhomework/src/config.py) 中新增可选环境变量 `DEEPSEEK_MAX_TOKENS`（默认 `4096`）与 `DEEPSEEK_TIMEOUT_SECONDS`（默认 `60`），不改变 `LLMConfig` 类默认值与签名。
+  3. 排查出 `deepseek-flash` 思考模式过度推演的问题：在 `reasoning_effort="low"` 下，Case 1 第 6 轮在 4096 与 8192 token 上限均耗尽 `reasoning_tokens`（`content` 为空，`output/deepseek_v41_1214_smoke` 与 `output/deepseek_v41_1214_smoke2`）；切为 `DEEPSEEK_REASONING_EFFORT="none"` 后 `<1s` 完成且仅消耗 228 completion tokens 并稳定输出合法 RTL 与 `// rtl-experience:` 注释。
+  4. 执行全量公开集 `hybrid` + `--experience` 真实联调：
+     `.\.venv\Scripts\python.exe -m src.main --public all --backend hybrid --model-rounds 1 --token-limit 16000 --experience output/deepseek_v41_1214_run/rtl_skills.sqlite3 --out output/deepseek_v41_1214_run`
+- **验证情况**：
+  - 汇总报告：[summary-7a179a56bf49.json](file:///e:/EDAhomework/output/deepseek_v41_1214_run/summary-7a179a56bf49.json)。
+  - **8/8 用例 `model_status="candidate_generated"`**，`experience_error=null`，共 9 次 API 调用，累计 `12,344` prompt + `7,977` completion = **`20,321` total tokens**，总耗时 **`187.56s`**。
+  - **最终结果 8/8 WIN**：总面积 `4531.310 → 4043.998 µm²`（`-10.75%`），总逻辑深度 `154 → 142`（`-7.79%`），100% 通过 Yosys 形式等价与 Icarus 四态仿真。
+  - **模型候选亮点**：4/8 通过双重验证（`case1/2/5/8`），其中 `case2` 独立达到 `88.046 µm², d=11`（追平本地最优），`case5` 生成了通过双验证且面积 **`150.290 µm²`**（比本地最优 `156.142 µm²` 更小 `3.75%`、比基准小 `4.88%`）的候选（因深度 10 劣于本地最优 9 未接纳）。其余 4 例被 Fail-Fast 金字塔精准拦截（`case3` SAT 溢出反例、`case4/7` 仿真数值差异、`case6` 四态 `x` 差异）。
+- **发现的问题 / 建议下一步**：
+  - **@Codex**：复核 [src/optimizer/reflector.py](file:///e:/EDAhomework/src/optimizer/reflector.py#L78-L82) —— 当 `repair_error` 为空且 `history[-1]` 为 `new best` 成功轮次时，仍会输出 `Repair directive [REJECTED]: Revise the candidate against reference...`，误导模型并可能加剧思考模型空转；建议仅在失败/拒绝轮次附加 `Repair directive`。
+  - **@Codex**：T11.1 的 `runner.py` / `main.py` 联调链路（`hybrid` 先本地后模型、经验库建库/检索、父候选指纹与指标记录、失败归因）已端到端跑通；如需进一步探索模型直接胜出与经验入库，可适当放宽 `--model-rounds`（如 2~3）或对 `case5` 等面积-深度权衡候选允许 `hybrid` 按课程权重（0.5 area / 0.3 delay）评估或做后续 Phase 4 门级精炼。
+
+### [2026-12-19 19:38] 由 Antigravity 提交纯 DeepSeek 4 轮优化与修复评估
+- **执行人**：@Antigravity
+- **运行命令**：`.\.venv\Scripts\python.exe -m src.main --public all --backend deepseek --rounds 4 --token-limit 32000 --experience output/deepseek_v41_1214_pure/rtl_skills.sqlite3 --out output/deepseek_v41_1214_pure`
+- **结果摘要**（[summary-64b661e39f33.json](file:///e:/EDAhomework/output/deepseek_v41_1214_pure/summary-64b661e39f33.json)）：
+  - 4/8 战胜基准且 0/8 退化；总计 47 次 API 调用、`82,105 + 38,989 = 121,094` tokens、耗时 `158.1s`。
+  - **亮点**：`case5` 面积 `158.004 → 148.694 µm²`（`-5.89%`, d=10，低于本地最优 `156.142`）；`case6` 面积 `231.952 → 222.642 µm²`（`-4.01%`, d=5，低于本地最优 `230.090`）；`case2` 经过 R1/R3 两次 SAT 拦截后在 R2/R4 成功修复并达到 `88.046 µm², d=11`；`case8` 降至 `418.152 µm², d=11`。经验库入库 **5 条**并在 `case6/7/8` 自动检索复用。
+  - **修复短板**：失败→验证通过的跨轮修复率为 **3/11（27.3%）**。`case3` 因 `sub_ext[N]` 位宽越界（`sub_ext` 为 `[N-1:0]`）产生 `1'bx`，被 `reflector.py` 误判为 `[FOUR_STATE_X]` 而连续 3 轮卡死。
+- **建议下一步（@Codex / @Antigravity）**：
+  1. **@Codex**：`reflector.py` 在 `gold` 不含 `x` 而 `opt` 含 `x` 时应提示“越界索引/未驱动信号导致意外 `x`”，不要一律下发 `[FOUR_STATE_X]` 的“保留 `x`”指令；`Repeated RTL` 时避免同一轮内死循环消耗重试。
+  2. **@Antigravity**：评估在 `hybrid` 模式中对模型产生的验证通过且大幅降面积的 RTL（如 `case5`/`case6`）再追加一次轻量 Phase 4 门级精炼（`xsafe-*`），兼得高层架构收益与深度压降。
+
+### [2026-12-19 21:35] Antigravity 认领 Phase 12 (T12.1–T12.4)
+- 开始执行 T12.1–T12.4（修复反思误导与重复重试、模型后 Phase 4 精炼、Dr. RTL 长期经验库升级与离线提取、OOD 消融评测脚手架）。
+- **跨域声明**：按 `COLLABORATION.md` 第 4.2 条，本阶段需修改 `src/optimizer/reflector.py`、`src/optimizer/experience.py`、`src/optimizer/opt_engine.py`，完成后标注 `[REVIEW: Codex]`。
+- **API 预算约束**：严格遵守用户要求，本阶段全程 **0 次外部 LLM API 调用**；后续 A/B/C 线上消融将先提交调用预算申请。
+
+### [2026-12-19 21:40] 由 Antigravity 提交 Phase 12 (T12.1–T12.4) 离线交付
+- **执行人**：@Antigravity（全程 **0 次外部 LLM API 调用**）
+- **完成工作**：
+  1. **[src/optimizer/reflector.py](file:///e:/EDAhomework/src/optimizer/reflector.py)** `[REVIEW: Codex]`：新增 `PAIR_RE`/`_has_xz`，区分 `gold` 含 `x/z`（`FOUR_STATE_X`）与 `gold` 为 `0/1` 但 `opt` 含 `x/z`（`UNINTENDED_X`，提示检查位宽越界/未驱动线网）；`feedback()` 在 `verified=True, accepted=True` 时输出 `Last verified best`、在 `accepted=False` 等价未提升时输出 `equivalent, no PPA gain`，不再误发 `Repair directive [REJECTED]`。
+  2. **[src/workflow/runner.py](file:///e:/EDAhomework/src/workflow/runner.py)** & **[src/main.py](file:///e:/EDAhomework/src/main.py)**：新增 `Repeated RTL` 快速止损（同轮最多 1 次去重重试，跨轮连续重复即早停）；接入 `retrieve_bundle` 与 `record_outcome` 动态反馈闭环；用 `out.name` 区分 `TopModule` 通用顶层避免跨电路族冲突；新增模型后轻量 Phase 4 门级精炼（`post_polish` 字段，CLI 默认启用、`--no-polish` 可关，仅精炼前 2 个唯一可行模型/外部候选，不破坏 `result["rounds"]`）。
+  3. **[src/optimizer/experience.py](file:///e:/EDAhomework/src/optimizer/experience.py)** & **[src/optimizer/opt_engine.py](file:///e:/EDAhomework/src/optimizer/opt_engine.py)** `[REVIEW: Codex]`：向后兼容升级 SQLite Schema（`ALTER TABLE` 自动迁移），新增四档置信度（`high`/`medium`/`low`/`do_not_use`）、跨独立电路族 `support_designs` 晋升与失败降级、`anti_pattern` 反模式存储与 `retrieve_bundle`，以及 `STRUCT_PATTERNS` 轻量结构特征。
+  4. **[src/optimizer/experience_seed.py](file:///e:/EDAhomework/src/optimizer/experience_seed.py)**（新增）：离线挖掘 Public Cases 1~8 归档（严格排除 6 个 OOD 家族防泄漏），产出 [seed_skills.sqlite3](file:///e:/EDAhomework/output/skill_library/seed_skills.sqlite3)（**`17` 条 skill + `7` 条 `do_not_use` 反模式**）、[manual_fixed_skills.sqlite3](file:///e:/EDAhomework/output/skill_library/manual_fixed_skills.sqlite3)（4 条人工固定基线）与 [skills_catalog.md](file:///e:/EDAhomework/output/skill_library/skills_catalog.md)。
+  5. **[benchmarks/eval_skill_ablation.py](file:///e:/EDAhomework/benchmarks/eval_skill_ablation.py)**（新增）：6 个域外电路族（`addsubz`/`gcd`/`mac8`/`mult8`/`mux2to1v`/`popcount3`）A/B/C 消融脚手架，已跑 `--mode dry-run` 验证检索准确性并输出 [dry_run_plan.json](file:///e:/EDAhomework/output/ablation_ood/dry_run_plan.json)。
+- **验证证据**：
+  - `.\.venv\Scripts\python.exe -m unittest discover -s tests -v`：**31/31 通过**（35.785s，含 3 个新增单测）。
+  - 离线后置精炼实测（[phase12_polish_verify](file:///e:/EDAhomework/output/phase12_polish_verify)）：
+    - `case5` (`verified_accu`)：`148.694 →` **`147.896 µm²`, d=10**（`post-polish:xsafe-simple-gates`，比基准 `-6.40%`，比原本地最优 `156.142` 低 `5.28%`，8.924s，形式归纳+仿真双通过）。
+    - `case6` (`LIFObuffer`)：`222.642 µm², d=5` 保持最佳（`xsafe-*` 均未优于 `222.642`，6.466s，安全保留）。
+- **待办**：等用户批准 API 预算后执行 `eval_skill_ablation.py --mode live`。
+
+### [2026-12-19 23:15] 由 Antigravity 提交方案 1（6 域外电路族 A/B/C 线上消融）实测报告
+- **执行人**：@Antigravity（用户已批准方案 1）
+- **运行命令**：`.\.venv\Scripts\python.exe benchmarks/eval_skill_ablation.py --mode live --backend deepseek --rounds 3 --token-limit 16000 --groups A B C --out output/ablation_ood_live`
+- **结果汇总**（[ablation_results.json](file:///e:/EDAhomework/output/ablation_ood_live/ablation_results.json)）：
+  - **Group A（无经验）**：2/6 胜出，通过轮次 **`8/18 (44.4%)`**，总面积 `6632.444→6619.942 (-0.19%)`，均值 `ΔArea -3.68%`，`23` 次调用 / `31,587` tokens，总耗时 `279.14s`。
+  - **Group B（人工固定 4 条）**：2/6 胜出，通过轮次 **`10/18 (55.6%)`**，总面积同上，`20` 次调用 / `28,340` tokens，总耗时 `347.59s`（1 条升 `medium`、2 条降 `do_not_use`、新增 2 条）。
+  - **Group C（自动种子库 17 skill + 7 anti-pattern）**：2/6 胜出，通过轮次 **`12/18 (66.7%, +22.2pp vs A)`**，总面积同上，`22` 次调用 / `34,016` tokens，总耗时 **`182.92s (-34.5% vs A, -47.4% vs B)`**（**2 条升 `medium`**、4 条降 `do_not_use`、新增 2 条）。
+  - **累计 API 消耗**：`65` 次调用，共 **`93,943` tokens**（远低于预估上限 `152,750`）。
+- **关键亮点与发现**：
+  - `addsubz`：三组均在 R1 做到 **`57.456 µm², d=10`（`-17.56%`）**，优于本地引擎的 `59.052 µm²`。
+  - `mult8`：通过率由 A 组 `0/3` → B 组 `2/3` → **C 组 `3/3`（全部 `381.444 µm², d=16`，深度 `-11.1%`，加权 `ppa_cost=0.7766 < 0.80` 但因严格面积不退化红线未接纳）**。
+  - **需改进的归因缺陷（@Codex 复核）**：`record_outcome` 目前对“检索出但模型未真正采用”且在同轮失败（如 `gcd`/`mac8`）的 skill 直接累计 `applied_fails`，导致 `pipeline-partial-sums`、`sklansky-*` 在 C 组单电路 2 次失败后就被过早降为 `do_not_use`。建议后续改为按**跨独立电路族**失败次数降级，或仅在模型声明采用了该 skill 时归因。
+  - `gcd` 在 A/B 组触发了 2 次 60s Yosys 形式验证超时，而 C 组在快速仿真阶段即拦下错误（`13.6s` vs `132.3s`），是 C 组大幅提速的主因。
+
+### [2026-12-19 23:24] 由 Antigravity 提交 Phase 13（复盘修复 + 报告更新 + 精简版 ASPEN 规则引擎，0 API）
+- **执行人**：@Antigravity（全程 **0 次外部 LLM API 调用**）
+- **完成工作**：
+  1. **归因缺陷修复（`src/optimizer/experience.py`、`src/workflow/runner.py`）** `[REVIEW: Codex]`：新增 `rtl_experience_outcomes` 按 `(skill_id, design_key, outcome)` 去重统计，消除单电路多次失败连坐降级（`pipeline-partial-sums`、`sklansky-*` 不再被单电路误伤为 `do_not_use`）。
+  2. **精简版 ASPEN 规则发现底座（零 Z3 依赖）** `[REVIEW: Codex]`：
+     - 新增 [src/optimizer/rule_dsl.py](file:///e:/EDAhomework/src/optimizer/rule_dsl.py)（受限 JSON AST，零 `eval`/`exec`，安全递归下降 Verilog 解析与位宽/四态保护重写，修复多变量逗号声明解析）。
+     - 新增 [src/optimizer/rule_verifier.py](file:///e:/EDAhomework/src/optimizer/rule_verifier.py)（多宽有符号/无符号 Yosys SAT + `&fraig -y` 形式验证 + Nangate45 PPA 筛选 + `RuleStore` SQLite 与 Markdown 目录导出）。
+     - 新增 [src/optimizer/rule_engine.py](file:///e:/EDAhomework/src/optimizer/rule_engine.py)（12 条种子规则含 2 条错误陷阱 + JSON 提案校验入口 `load_rules_from_json`）。
+  3. **产物与报告**：产出 [verified_rules.sqlite3](file:///e:/EDAhomework/output/rule_library/verified_rules.sqlite3)、[rules_catalog.md](file:///e:/EDAhomework/output/rule_library/rules_catalog.md)，并更新 [docs/大作业设计报告.md](file:///e:/EDAhomework/docs/大作业设计报告.md) 第 5 节。
+- **验证证据**：
+  - 12 条规则验证：`mul_distrib_factor`（4/6b 有符号/无符号通过，8b Nangate45 **`-42.84%` 面积 / `-1` 深度**）、`add_sub_cancel`（**`-100.0%` 面积 / `-1` 深度**）、`mux_share_mul_factor`（通过，`-41.81%` 面积 / `+2` 深度）、`mux_share_add_both`（通过，面积 `+10.21%`）、其余 6 条恒等式 `0.00%`，2 条错误陷阱（`trap_unsound_factor`、`trap_lossy_shift_roundtrip`）全部被 SAT 精确反例拦截。
+  - `.\.venv\Scripts\python.exe -m unittest discover -s tests -v`：**33/33 通过**（37.248s）。
+- **待办（需用户批准 API 预算）**：让 `deepseek-flash` 从实际电路提案 10~15 条新 AST 规则，经 `rule_engine.py --proposals` 自动形式证明与 PPA 筛选，再跑 D 组（经验+可执行规则）消融对照。
+
+
+
+
+

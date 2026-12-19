@@ -9,8 +9,8 @@
 1. **四阶段跨层可组合流水线**（[src/workflow/runner.py](src/workflow/runner.py)）
    - **Phase 1 — 通用源码级微架构重写**（[src/optimizer/local_rules.py](src/optimizer/local_rules.py)）：桶形移位器级序规范化、$2^k$ 计数器自然回卷、无多路器条件补码链、紧凑 MSB 指针译码、流水线操作数前置求和重定时。
    - **Phase 2 & 3 — RTLIL 字级算术微架构探索**（[src/optimizer/rtlil_arith.py](src/optimizer/rtlil_arith.py)）：交换律受控加减器融合（`addsub-mux-share`）、裕度感知混合原生/Sklansky 借位减法树（`hybrid-cmp-sub`）、级联加法与 Sklansky 并行前缀树（`sklansky-arith` / `sklansky-level-opt`）。
-   - **Hybrid — 精英池启发大模型探索**：基于课程加权 PPA 代价的 Z-Score Softmax `ElitePool`（[src/workflow/state.py](src/workflow/state.py)）与零额外开销关键路径摘要引导 LLM 生成高层重构（支持 `deepseek` / `hybrid` 双在线模式与多模型自动容错降级）。
    - **Phase 4 — 四态污点隔离 ABC 深度综合**：静态分析并隔离显式 `'x'/'z'` 语义，仅对纯二值（2-State）核心子电路施加 `xsafe-share`、`xsafe-simple-gates`、`xsafe-deepsyn`、`xsafe-level-aig` 综合优化，100% 保护四态语义。
+   - **Hybrid — 大模型探索**：先完成本地优化，再用独立轮数预算让模型继续搜索。模型根据已验证的候选和对应的指标、关键路径以及上一轮失败原因生成修改。
 
 2. **四级 Fail-Fast 验证金字塔与精准反例修复**
    - **三路自适应形式化验证**（[src/tools/formal_checker.py](src/tools/formal_checker.py)、[yosys/equiv.ys](yosys/equiv.ys)）：纯二值组合 `&fraig -y` 扫除、精确四态 Miter SAT、时序 `clk2fflogic` 4 拍 BMC + `async2sync` $k$-归纳（自动识别 `$sdff` 复位寄存器）。
@@ -56,9 +56,9 @@
 
 ```powershell
 # 1. 配置环境变量（可选，local 模式无需 API Key）
-Copy-Item .env.example .env
+if (-not (Test-Path .env)) { Copy-Item .env.example .env }
 
-# 2. 运行全套 26 项单元与集成回归测试
+# 2. 运行单元与集成回归测试
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v
 
 # 3. 运行单个用例（local / deepseek / hybrid）
@@ -68,6 +68,27 @@ Copy-Item .env.example .env
 # 4. 运行 Public Cases 1~8 全量基准评测
 .\.venv\Scripts\python.exe benchmarks/run_benchmarks.py --backend local --out output/rtlscout_final
 ```
+
+### 接入 DeepSeek 与跨电路经验
+
+在项目的 `.env` 里配置课程提供的 `DEEPSEEK_API_KEY`、`DEEPSEEK_BASE_URL`、
+`DEEPSEEK_MODEL`。环境变量优先于 `.env`。切换服务商时，请同步更新这三项并清空旧服务商的
+`DEEPSEEK_FALLBACK_MODELS` 和 `DEEPSEEK_REASONING_EFFORT`。
+使用 DeepSeek 官方接口时，可配置 `DEEPSEEK_BASE_URL=https://api.deepseek.com` 和
+`DEEPSEEK_MODEL=deepseek-flash`。[DeepSeek API 文档](https://api-docs.deepseek.com/)
+
+```powershell
+.\.venv\Scripts\python.exe -m src.main --public 1 --backend hybrid --model-rounds 1 --token-limit 8000 --experience output/rtl_skills.sqlite3 --out output/deepseek_trial
+```
+
+`--rounds` 控制本地候选的数量，`--model-rounds` 控制混合模式额外的模型轮数。一轮内可以进行有限次修复。
+`--backend deepseek` 用 `--rounds` 控制整段搜索。混合模式在服务不可用或没有更好的模型方案时会保留
+已经通过验证的最佳结果。报告记录 `model_status`、`api_attempts`、Token 和每轮的验证结果。
+
+启用 `--experience` 后，模型可在候选中附带一条优化经验。候选经过等价验证、被接纳且相对自己的起点有
+面积或深度收益，同时另一项指标没有退化时，Agent 将经验写入指定的 SQLite 文件。对其他设计运行时，
+Agent 根据组合或时序类型和运算符匹配检索至多两条经验。经验作为提示，每次生成的 RTL 都走原有验证流程。
+报告的 `experience_used` 和 `experience_recorded` 分别记录检索与入库的经验编号。
 
 ---
 

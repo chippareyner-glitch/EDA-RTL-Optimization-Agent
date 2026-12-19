@@ -4,12 +4,14 @@ import hashlib
 import json
 from pathlib import Path
 import re
+import sqlite3
 from time import perf_counter
 from uuid import uuid4
 
 from langgraph.graph import END, START, StateGraph
 
 from src.config import opt_config
+from src.optimizer.experience import ExperienceStore, fingerprint
 from src.optimizer.llm_client import DeepSeekClient, ModelUnavailable
 from src.optimizer.local_rules import (
     RTLIL_ARITH_RULES,
@@ -56,7 +58,8 @@ def _extract_elab_module(wrapped_code, top):
 
 
 def run_case(rtl, out, *, top=None, tb=None, backend="local", rounds=10,
-             max_depth=None, token_limit=64000, candidates=()):
+             max_depth=None, token_limit=64000, candidates=(), model_rounds=2,
+             experience_path=None, polish_after_model=False):
     start = perf_counter()
     rtl = Path(rtl).resolve()
     source = rtl.read_text(encoding="utf-8-sig")
@@ -73,16 +76,26 @@ def run_case(rtl, out, *, top=None, tb=None, backend="local", rounds=10,
 
     client = None
     optimizer = None
-    if backend == "deepseek":
-        client = DeepSeekClient(token_limit=token_limit)
-        optimizer = OptEngine(client, top)
-    elif backend == "hybrid":
+    model_status = "disabled"
+    if backend == "deepseek" or (backend == "hybrid" and model_rounds):
         try:
             client = DeepSeekClient(token_limit=token_limit)
             optimizer = OptEngine(client, top)
-        except ModelUnavailable:
-            client = None
-            optimizer = None
+            model_status = "ready"
+        except ModelUnavailable as exc:
+            if backend == "deepseek":
+                raise
+            model_status = diagnostic(exc)
+
+    store = None
+    experience_error = None
+    if experience_path is not None and optimizer:
+        try:
+            store = ExperienceStore(experience_path)
+        except (OSError, sqlite3.Error) as exc:
+            experience_error = diagnostic(exc)
+    design_id = fingerprint(source) if store else None
+    design_family = out.name if top.lower() in {"topmodule", "top", "dut"} else top
 
     supplied = [("supplied:" + Path(p).name, Path(p).read_text(encoding="utf-8-sig")) for p in candidates]
     seen = {hashlib.sha256(source.strip().encode()).digest()}
@@ -96,6 +109,7 @@ def run_case(rtl, out, *, top=None, tb=None, backend="local", rounds=10,
     synth = SynthEvaluator()
     formal = FormalChecker()
     sim = EquivalenceChecker()
+    elaboration_cache = {}
 
     # Mutable campaign state across graph nodes for composable phases & ElitePool
     ctx = {
@@ -103,19 +117,27 @@ def run_case(rtl, out, *, top=None, tb=None, backend="local", rounds=10,
         "src_rule_idx": 0,
         "arith_idx": 0,
         "synth_idx": 0,
+        "local_rounds": 0,
+        "local_done": False,
         "llm_calls": 0,
-        "llm_history": [],
         "llm_failed": None,
+        "repair_seed": None,
+        "model_seed": None,
+        "hints": {},
+        "anti_hints": {},
+        "repeat_streak": 0,
+        "model_polish_pool": [],
         "working_source": source,
         "working_elab": source,
         "working_metrics": None,
-        "best_cp": {},
+        "working_cp": None,
         "elite": None,
     }
 
-    def _generate_llm_checked(seed_text, hist, failed_code, cp, obj, lessons):
+    def _generate_llm_checked(seed_text, hist, failed_code, cp, obj, lessons, hints, anti_hints):
         repair_err = None
         curr_failed = failed_code
+        dup_hits = 0
         max_tries = 1 + min(2, opt_config.max_reflection_retries)
         for attempt in range(max_tries):
             cur_obj = OBJECTIVE_CYCLE[(OBJECTIVE_CYCLE.index(obj) + attempt) % len(OBJECTIVE_CYCLE)] if obj in OBJECTIVE_CYCLE else obj
@@ -128,12 +150,20 @@ def run_case(rtl, out, *, top=None, tb=None, backend="local", rounds=10,
                     objective=cur_obj,
                     lessons=lessons,
                     repair_error=repair_err,
+                    experience=hints if store else None,
+                    experience_warnings=anti_hints if store else None,
                 )
                 digest = hashlib.sha256(code.strip().encode()).digest()
                 s_digest = _struct_digest(code)
                 if digest in seen or s_digest in seen_struct:
                     curr_failed = code
-                    raise ValueError("Repeated RTL; skipped duplicate verification")
+                    dup_hits += 1
+                    msg = "Repeated RTL; skipped duplicate verification"
+                    if dup_hits >= 2 or ctx["repeat_streak"] >= 1:
+                        ctx["repeat_streak"] += 1
+                        raise ValueError(msg)
+                    repair_err = msg
+                    continue
                 actual_spec = interface(code, top)
                 if actual_spec.signature() != spec.signature():
                     diff = describe_signature_diff(spec, actual_spec)
@@ -144,11 +174,14 @@ def run_case(rtl, out, *, top=None, tb=None, backend="local", rounds=10,
                     if syn_err:
                         curr_failed = code
                         raise ValueError(syn_err)
+                ctx["repeat_streak"] = 0
                 return code
             except ModelUnavailable:
                 raise
             except ValueError as exc:
                 repair_err = str(exc)
+                if "Repeated RTL" in repair_err and (dup_hits >= 2 or ctx["repeat_streak"] >= 1):
+                    raise
                 if attempt == max_tries - 1:
                     raise
 
@@ -161,7 +194,7 @@ def run_case(rtl, out, *, top=None, tb=None, backend="local", rounds=10,
         elite = ElitePool(m)
         elite.add("baseline", source, m, path=gold)
         ctx["working_metrics"] = dict(m)
-        ctx["best_cp"] = cp or {}
+        ctx["working_cp"] = cp
         ctx["elite"] = elite
         return {
             "baseline": m,
@@ -199,34 +232,12 @@ def run_case(rtl, out, *, top=None, tb=None, backend="local", rounds=10,
             ctx["arith_idx"] += 1
             try:
                 code = generate_rtlil_candidate(
-                    ctx["working_source"], source, top, mode, folder / f"gen_{mode}"
+                    ctx["working_source"], source, top, mode, folder / f"gen_{mode}",
+                    elaboration_cache=elaboration_cache,
                 )
                 return mode, code, None
             except ValueError:
                 continue
-
-        # Optional Hybrid Phase: Elite-Pool + Repair-Aware LLM exploration before final gate polish
-        if backend == "hybrid" and optimizer and ctx["llm_calls"] < 2:
-            ctx["llm_calls"] += 1
-            if ctx["llm_failed"]:
-                seed_code = ctx["working_source"]
-            else:
-                seed_entry = ctx["elite"].sample_seed()
-                seed_code = seed_entry["code"] if seed_entry else ctx["working_source"]
-            obj = OBJECTIVE_CYCLE[(ctx["llm_calls"] - 1) % len(OBJECTIVE_CYCLE)]
-            try:
-                code = _generate_llm_checked(
-                    seed_code,
-                    ctx["llm_history"],
-                    ctx["llm_failed"],
-                    ctx["best_cp"] or _read_critical_path(run_dir / "baseline_synth"),
-                    obj,
-                    ctx["elite"].lessons,
-                )
-                return f"llm-{obj}", code, code
-            except ModelUnavailable:
-                # Never let transient API unavailability abort deterministic Phase 4 gate polish.
-                ctx["llm_calls"] = 999
 
         # Phase 4: X-safe gate-level portfolio refinement (@abc_optimized) on best `working_elab`!
         while ctx["synth_idx"] < len(RTLIL_SYNTH_RULES):
@@ -234,7 +245,8 @@ def run_case(rtl, out, *, top=None, tb=None, backend="local", rounds=10,
             ctx["synth_idx"] += 1
             try:
                 code = generate_rtlil_candidate(
-                    ctx["working_elab"], source, top, mode, folder / f"gen_{mode}"
+                    ctx["working_elab"], source, top, mode, folder / f"gen_{mode}",
+                    elaboration_cache=elaboration_cache,
                 )
                 return mode, code, None
             except ValueError:
@@ -243,59 +255,64 @@ def run_case(rtl, out, *, top=None, tb=None, backend="local", rounds=10,
         return None, None, None
 
     def generate(state):
+        nonlocal model_status, experience_error
         i = state["round"] + 1
-        folder = run_dir / f"round_{i}"
-        folder.mkdir()
         label = "deepseek" if backend == "deepseek" else "local"
+        ctx["model_seed"] = None
+        ctx["hints"] = {}
+        ctx["anti_hints"] = {}
+        clean_metrics = {"prescreen_metrics": {}, "prescreen_cp": {}}
         try:
-            raw_source = ""
-            prewrapped = False
-            if backend == "deepseek":
-                if ctx["supplied_idx"] < len(supplied):
-                    label, code = supplied[ctx["supplied_idx"]]
-                    ctx["supplied_idx"] += 1
-                    raw_source = code
-                else:
-                    last = state["history"][-1] if state["history"] else {}
-                    failed = None
-                    if last.get("candidate") and not last.get("verified"):
-                        failed = (run_dir / last["candidate"]).read_text(encoding="utf-8")
-                    hist = state["history"] or [{
-                        "message": f"Baseline area={state['baseline']['area']}, depth={state['baseline']['depth']}"
-                    }]
-                    if failed:
-                        best_input = Path(state["path"]).with_name("proposal.v")
-                        if not best_input.is_file():
-                            best_input = Path(state["path"])
-                        seed_text = best_input.read_text(encoding="utf-8")
+            folder = run_dir / f"round_{i}"
+            folder.mkdir()
+            picked = (None, None, None)
+            if backend == "deepseek" and ctx["supplied_idx"] < len(supplied):
+                supplied_label, code = supplied[ctx["supplied_idx"]]
+                ctx["supplied_idx"] += 1
+                picked = (supplied_label, code, code)
+            elif backend != "deepseek" and not ctx["local_done"] and ctx["local_rounds"] < rounds:
+                ctx["local_rounds"] += 1
+                picked = _next_local_candidate(folder)
+                if picked[0] is None:
+                    ctx["local_rounds"] -= 1
+                    ctx["local_done"] = True
+
+            if picked[0] is None and (backend == "deepseek" or
+                    (backend == "hybrid" and optimizer and ctx["llm_calls"] < model_rounds)):
+                obj = OBJECTIVE_CYCLE[ctx["llm_calls"] % len(OBJECTIVE_CYCLE)]
+                ctx["llm_calls"] += 1
+                label = "deepseek" if backend == "deepseek" else f"llm-{obj}"
+                model_status = "attempted"
+                seed = ctx["repair_seed"]
+                if seed is None:
+                    if backend == "hybrid" and ctx["llm_calls"] == 1:
+                        seed = (ctx["working_source"], ctx["working_metrics"], ctx["working_cp"])
                     else:
-                        seeded = ctx["elite"].sample_seed() if ctx["elite"] else None
-                        seed_text = seeded["code"] if seeded else source
-                    obj = OBJECTIVE_CYCLE[(i - 1) % len(OBJECTIVE_CYCLE)]
-                    code = _generate_llm_checked(
-                        seed_text,
-                        hist,
-                        failed,
-                        state.get("critical_path"),
-                        obj,
-                        ctx["elite"].lessons if ctx["elite"] else None,
-                    )
-                    raw_source = code
-            else:
-                picked_label, code, raw_src = _next_local_candidate(folder)
-                if picked_label is None:
-                    return {
-                        "round": state["round"],
-                        "label": "exhausted",
-                        "candidate": "",
-                        "candidate_raw_source": "",
-                        "verified": False,
-                        "message": "",
-                        "stop": True,
-                    }
-                label = picked_label
-                raw_source = raw_src or ""
-                prewrapped = raw_src is None
+                        prior = ctx["elite"].sample_seed()
+                        prior_path = Path(prior["path"])
+                        timing_dir = run_dir / "baseline_synth" if prior_path == gold else prior_path.parent / "synth"
+                        seed = (prior["code"], prior["metrics"], _read_critical_path(timing_dir))
+                ctx["model_seed"] = seed
+                if store:
+                    try:
+                        bundle = store.retrieve_bundle(design_id, seed[0], design_family=design_family)
+                        ctx["hints"] = bundle["skills"]
+                        ctx["anti_hints"] = bundle["do_not_use"]
+                    except (OSError, sqlite3.Error) as exc:
+                        experience_error = diagnostic(exc)
+                history = state["history"] or [{
+                    "message": f"Baseline area={state['baseline']['area']}, depth={state['baseline']['depth']}"
+                }]
+                code = _generate_llm_checked(
+                    seed[0], history, ctx["llm_failed"], seed[2], obj,
+                    ctx["elite"].lessons, ctx["hints"], ctx["anti_hints"],
+                )
+                model_status = "candidate_generated"
+                picked = (label, code, code)
+
+            label, code, raw_src = picked
+            if label is None:
+                return {"label": "exhausted", "stop": True}
 
             path = folder / "candidate.v"
             digest = hashlib.sha256(code.strip().encode()).digest()
@@ -308,21 +325,25 @@ def run_case(rtl, out, *, top=None, tb=None, backend="local", rounds=10,
             if actual_spec.signature() != spec.signature():
                 diff = describe_signature_diff(spec, actual_spec)
                 raise ValueError(f"Top port or parameter signature mismatch ({diff})")
-            if spec.parameters and not prewrapped:
+            if spec.parameters and raw_src is not None:
                 (folder / "proposal.v").write_text(code, encoding="utf-8")
                 code = keep_other_configurations(source, code, top)
             path.write_text(code, encoding="utf-8")
             return {
+                **clean_metrics,
                 "round": i,
                 "label": label,
                 "candidate": str(path),
-                "candidate_raw_source": raw_source,
+                "candidate_raw_source": raw_src or "",
                 "verified": False,
                 "message": "",
                 "stop": False,
             }
         except (ValueError, RuntimeError, OSError) as exc:
+            if isinstance(exc, ModelUnavailable):
+                model_status = diagnostic(exc)
             return {
+                **clean_metrics,
                 "round": i,
                 "label": label,
                 "candidate": "",
@@ -390,6 +411,7 @@ def run_case(rtl, out, *, top=None, tb=None, backend="local", rounds=10,
         }
 
     def assess(state):
+        nonlocal experience_error
         if state.get("label") == "exhausted" and state.get("stop"):
             return {"stop": True}
         candidate_path = state.get("candidate")
@@ -408,6 +430,14 @@ def run_case(rtl, out, *, top=None, tb=None, backend="local", rounds=10,
             entry["metrics"] = metrics
         if cp:
             entry["critical_path"] = cp
+        seed = ctx["model_seed"]
+        if seed:
+            entry["parent_fingerprint"] = fingerprint(seed[0])
+            entry["parent_metrics"] = seed[1]
+            if store:
+                entry["experience_used"] = list(ctx["hints"])
+                if ctx["anti_hints"]:
+                    entry["anti_patterns_used"] = list(ctx["anti_hints"])
         if state["verified"]:
             try:
                 if not metrics:
@@ -431,18 +461,29 @@ def run_case(rtl, out, *, top=None, tb=None, backend="local", rounds=10,
                 ):
                     seed_code = raw_src or Path(candidate_path).read_text(encoding="utf-8")
                     ctx["elite"].add(state["label"], seed_code, metrics, path=candidate_path)
+                    # Collect verified model/supplied raw RTL for optional post-model Phase 4 gate polish.
+                    if raw_src and (
+                        seed is not None or str(state["label"]).startswith("supplied:")
+                    ):
+                        ctx["model_polish_pool"].append({
+                            "label": state["label"],
+                            "raw_source": raw_src,
+                            "metrics": dict(metrics),
+                            "accepted": entry["accepted"],
+                            "path": candidate_path,
+                        })
 
                 # Composable Phase 1 chaining: advance `working_source` if source rewrite is non-worsening
                 if raw_src and metrics["depth"] <= limit and metrics["area"] <= ctx["working_metrics"]["area"] + 1e-9:
                     ctx["working_source"] = raw_src
                     ctx["working_elab"] = raw_src
                     ctx["working_metrics"] = dict(metrics)
+                    ctx["working_cp"] = cp
 
                 if entry["accepted"]:
                     update = {"best": metrics, "path": candidate_path}
                     if cp:
                         update["critical_path"] = cp
-                        ctx["best_cp"] = cp
                     if raw_src:
                         ctx["working_elab"] = raw_src
                     else:
@@ -454,13 +495,37 @@ def run_case(rtl, out, *, top=None, tb=None, backend="local", rounds=10,
             except (OSError, RuntimeError, ValueError) as exc:
                 entry["message"] = diagnostic(exc)
 
-        if state["label"].startswith("llm-"):
-            ctx["llm_history"].append(entry)
+        if seed:
             if not state["verified"] and candidate_path:
                 prop = Path(candidate_path).with_name("proposal.v")
                 ctx["llm_failed"] = (prop if prop.is_file() else Path(candidate_path)).read_text(encoding="utf-8")
-            else:
+                ctx["repair_seed"] = seed
+            elif state["verified"]:
                 ctx["llm_failed"] = None
+                ctx["repair_seed"] = None
+
+            if store and ctx["hints"] and candidate_path:
+                try:
+                    store.record_outcome(
+                        list(ctx["hints"]),
+                        succeeded=bool(state["verified"]),
+                        improved=bool(entry["accepted"]),
+                        design_key=design_family or design_id,
+                    )
+                except (OSError, sqlite3.Error) as exc:
+                    experience_error = diagnostic(exc)
+
+            if store and entry["accepted"] and optimizer.proposed_skill:
+                try:
+                    skill_id = store.record(
+                        optimizer.proposed_skill, design_id, seed[0], state["candidate_raw_source"],
+                        seed[1], entry["metrics"], str(Path(candidate_path).with_name("checks.json")),
+                        design_family=design_family,
+                    )
+                    if skill_id:
+                        entry["experience_recorded"] = skill_id
+                except (OSError, sqlite3.Error) as exc:
+                    experience_error = diagnostic(exc)
 
         ctx["elite"].record_lesson(
             state["round"],
@@ -473,18 +538,93 @@ def run_case(rtl, out, *, top=None, tb=None, backend="local", rounds=10,
         )
         return {**update, "history": state["history"] + [entry]}
 
+    round_limit = rounds + (model_rounds if backend == "hybrid" and optimizer else 0)
     flow = StateGraph(RunState)
     for node in (baseline, generate, verify, assess):
         flow.add_node(node.__name__, node)
     flow.add_edge(START, "baseline")
-    flow.add_conditional_edges("baseline", lambda s: "generate" if rounds else END)
+    flow.add_conditional_edges("baseline", lambda s: "generate" if round_limit else END)
     flow.add_conditional_edges(
         "generate",
         lambda s: END if (s.get("stop") and s.get("label") == "exhausted") else ("verify" if s["candidate"] else "assess"),
     )
     flow.add_edge("verify", "assess")
-    flow.add_conditional_edges("assess", lambda s: END if s["stop"] or s["round"] >= rounds else "generate")
-    state = flow.compile().invoke({}, {"recursion_limit": 4 * max(rounds, 1) + 16})
+    flow.add_conditional_edges("assess", lambda s: END if s["stop"] or s["round"] >= round_limit else "generate")
+    state = flow.compile().invoke({}, {"recursion_limit": 4 * max(round_limit, 1) + 16})
+
+    post_polish = []
+    if polish_after_model and ctx["model_polish_pool"]:
+        # Pick up to 2 unique verified model/supplied raw-source seeds:
+        # (1) current incumbent if it came from the pool, (2) lowest-area feasible candidate.
+        pool = ctx["model_polish_pool"]
+        limit = state["baseline"]["depth"] if max_depth is None else max_depth
+        ranked_pool = sorted(
+            pool,
+            key=lambda item: (
+                item["metrics"]["area"],
+                item["metrics"]["depth"],
+            ),
+        )
+        seeds = []
+        seen_seed_digests = set()
+        for item in [x for x in pool if x["path"] == state["path"]] + ranked_pool:
+            if item["metrics"]["depth"] > limit:
+                continue
+            sd = _struct_digest(item["raw_source"])
+            if sd in seen_seed_digests:
+                continue
+            seen_seed_digests.add(sd)
+            seeds.append(item)
+            if len(seeds) >= 2:
+                break
+        for s_idx, item in enumerate(seeds, start=1):
+            for mode in RTLIL_SYNTH_RULES:
+                pdir = run_dir / f"post_polish_{s_idx}_{mode}"
+                pdir.mkdir(parents=True, exist_ok=True)
+                rec = {
+                    "seed_label": item["label"],
+                    "seed_metrics": item["metrics"],
+                    "source": f"post-polish:{mode}",
+                    "verified": False,
+                    "accepted": False,
+                }
+                try:
+                    code = generate_rtlil_candidate(
+                        item["raw_source"], source, top, mode, pdir / "gen",
+                        elaboration_cache=elaboration_cache,
+                    )
+                    cd = hashlib.sha256(code.strip().encode()).digest()
+                    if cd in seen or _struct_digest(code) in seen_struct:
+                        rec["message"] = "Repeated RTL; skipped duplicate"
+                        post_polish.append(rec)
+                        continue
+                    seen.add(cd)
+                    seen_struct.add(_struct_digest(code))
+                    actual_spec = interface(code, top)
+                    if actual_spec.signature() != spec.signature():
+                        rec["message"] = f"Top port or parameter signature mismatch ({describe_signature_diff(spec, actual_spec)})"
+                        post_polish.append(rec)
+                        continue
+                    cand_path = pdir / "candidate.v"
+                    cand_path.write_text(code, encoding="utf-8")
+                    metrics, _ = measure(str(cand_path), pdir / "synth")
+                    rec["metrics"] = metrics
+                    rec["candidate"] = cand_path.relative_to(run_dir).as_posix()
+                    if not improves(metrics, state["best"], state["baseline"], max_depth):
+                        rec["message"] = f"Area={metrics['area']}, depth={metrics['depth']}; skipped SEC (does not beat incumbent)"
+                        post_polish.append(rec)
+                        continue
+                    passed, sec_msg = _run_sec(cand_path)
+                    rec["verified"] = passed
+                    rec["message"] = diagnostic(sec_msg)
+                    if passed:
+                        rec["accepted"] = True
+                        state["best"] = metrics
+                        state["path"] = str(cand_path)
+                        rec["message"] = f"Area={metrics['area']}, depth={metrics['depth']}; new best (post-polish)"
+                except (OSError, RuntimeError, ValueError) as exc:
+                    rec["message"] = diagnostic(exc)
+                post_polish.append(rec)
 
     dest = run_dir / "optimized.v"
     dest.write_bytes(Path(state["path"]).read_bytes())
@@ -521,6 +661,11 @@ def run_case(rtl, out, *, top=None, tb=None, backend="local", rounds=10,
         "elite_pool_size": len(ctx["elite"].entries) if ctx["elite"] else 0,
         "lessons": list(ctx["elite"].lessons) if ctx["elite"] else [],
         "rounds": state["history"],
+        "post_polish": post_polish,
+        "local_rounds": ctx["local_rounds"],
+        "model_rounds": ctx["llm_calls"],
+        "model_status": model_status,
+        "experience_error": experience_error,
         "api_attempts": client.attempts if client else 0,
         "prompt_tokens": client.prompt_tokens if client else 0,
         "completion_tokens": client.completion_tokens if client else 0,

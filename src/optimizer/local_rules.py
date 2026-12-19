@@ -415,6 +415,7 @@ NETLIST_RULES = [
 ]
 
 RTLIL_ARITH_RULES = [
+    "native-multiplier",
     "addsub-mux-share",
     "hybrid-cmp-sub",
     "sklansky-arith",

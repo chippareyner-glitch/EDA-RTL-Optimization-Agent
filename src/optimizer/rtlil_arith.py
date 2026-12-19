@@ -625,7 +625,119 @@ def apply_hybrid_cmp_sub(doc, top):
     return True
 
 
-def generate_rtlil_candidate(source_for_elab, original_source, top, mode, work_dir):
+_KEEP_UNDEFINED = "opt_expr -keepdc\nopt_merge\nopt_clean"
+_EXTERNAL_RTL = re.compile(r"`include\b|\$readmem[bh]\b")
+
+
+def _native_multiplier(doc, source, top):
+    """Recognize a full-width unsigned product expressed as shifted AND rows and sums."""
+    mod = doc["modules"][top]
+    ports = mod["ports"]
+    inputs = [name for name, port in ports.items() if port["direction"] == "input"]
+    outputs = [name for name, port in ports.items() if port["direction"] == "output"]
+    no_match = "No matching unsigned partial-product multiplier"
+    if len(ports) != 3 or len(inputs) != 2 or len(outputs) != 1:
+        raise ValueError(no_match)
+    left, right = inputs
+    output = outputs[0]
+    a, b, y = (ports[name]["bits"] for name in (left, right, output))
+    if (len(a) + len(b) != len(y) or len(set(a + b + y)) != len(a + b + y)
+            or any(port.get("signed") for port in ports.values())
+            or not all(isinstance(bit, int) for bit in a + b + y)):
+        raise ValueError(no_match)
+
+    partial_bits = {}
+    adders = {}
+    for cell in mod["cells"].values():
+        kind = cell["type"]
+        if kind not in ("$and", "$add") or not _is_unsigned(cell):
+            continue
+        conns = cell["connections"]
+        if kind == "$and":
+            width = len(conns["Y"])
+            aa = _pad_unsigned(conns["A"], width)
+            bb = _pad_unsigned(conns["B"], width)
+            partial_bits.update((bit, frozenset((av, bv))) for bit, av, bv in zip(conns["Y"], aa, bb))
+        else:
+            adders[tuple(conns["Y"])] = (conns["A"], conns["B"])
+
+    if tuple(y) not in adders or len(partial_bits) < len(a) * len(b):
+        raise ValueError(no_match)
+    remaining = {
+        (frozenset((av, bv)), i + j)
+        for i, av in enumerate(a)
+        for j, bv in enumerate(b)
+    }
+    visited = set()
+
+    def collect(bits, offset):
+        """Consume weighted terms and bound the unsigned sum before any truncation."""
+        positions = [i for i, bit in enumerate(bits) if bit != "0"]
+        if not positions:
+            return 0
+        low, high = positions[0], positions[-1]
+        word = tuple(bits[low:high + 1])
+        if word in adders:
+            if word in visited:
+                raise ValueError(no_match)
+            visited.add(word)
+            aa, bb = adders[word]
+            bound = collect(aa, offset + low) + collect(bb, offset + low)
+            if bound.bit_length() > len(word):
+                raise ValueError(no_match)
+            return bound << low
+
+        bound = 0
+        for i in positions:
+            term = (partial_bits.get(bits[i]), offset + i)
+            if term not in remaining:
+                raise ValueError(no_match)
+            remaining.remove(term)
+            bound += 1 << i
+        return bound
+
+    try:
+        collect(y, 0)
+    except RecursionError as exc:
+        raise ValueError(no_match) from exc
+    if remaining:
+        raise ValueError(no_match)
+
+    spec = interface(source, top)
+    # A zero operand masks every unknown partial-product bit, even if the other has X/Z.
+    # Otherwise any X/Z makes at least one term unknown and the full-width sum is X.
+    assign = f"assign {output} = ((|{left}) && (|{right})) ? ({left} * {right}) : {len(y)}'d0;"
+    module = f"{spec.header}\n{spec.declarations}\n{assign}\nendmodule\n"
+    if not spec.parameters:
+        return module
+    internal = f"{top}__mapped"
+    specialized = re.sub(rf"(\bmodule\s+){re.escape(top)}\b", rf"\g<1>{internal}", module, count=1)
+    return _wrap_parameterized_netlist(source, top, internal, specialized)
+
+
+def _elaborate(source, top, opts, work, cache):
+    script = (
+        f"read_verilog -sv input.v\nhierarchy -check -top {top}\nproc\nflatten\n"
+        f"memory_map\n{opts}\nwrite_json ir.json"
+    )
+    ir_file = work / "ir.json"
+    cacheable = cache is not None and not _EXTERNAL_RTL.search(source)
+    key = (script, source)
+    if cacheable and key in cache:
+        data = cache[key]
+        ir_file.write_bytes(data)
+        (work / "elab.ys").write_text(script, encoding="utf-8")
+        (work / "elab.log").write_text("Reused elaboration from this optimization run.\n", encoding="utf-8")
+    else:
+        run_yosys(script, work, name="elab")
+        data = ir_file.read_bytes()
+    doc = json.loads(data)
+    if cacheable:
+        cache[key] = data
+    return doc
+
+
+def generate_rtlil_candidate(source_for_elab, original_source, top, mode, work_dir, *, elaboration_cache=None):
     """Run an RTLIL arithmetic or X-safe ABC subcircuit recipe and emit wrapped Verilog."""
     top = check_top(top)
     work = Path(work_dir)
@@ -633,14 +745,13 @@ def generate_rtlil_candidate(source_for_elab, original_source, top, mode, work_d
     (work / "input.v").write_text(source_for_elab, encoding="utf-8")
     internal = f"{top}__mapped"
 
+    if mode == "native-multiplier":
+        doc = _elaborate(source_for_elab, top, _KEEP_UNDEFINED, work, elaboration_cache)
+        return _native_multiplier(doc, original_source, top)
+
     if mode in ("addsub-mux-share", "hybrid-cmp-sub", "sklansky-arith", "sklansky-level-opt"):
-        elab_opts = "opt -full" if mode == "addsub-mux-share" else "opt_expr -keepdc\nopt_merge\nopt_clean"
-        run_yosys(
-            f"read_verilog -sv input.v\nhierarchy -check -top {top}\nproc\nflatten\n"
-            f"memory_map\n{elab_opts}\nwrite_json ir.json",
-            work, name="elab"
-        )
-        doc = json.loads((work / "ir.json").read_text(encoding="utf-8"))
+        elab_opts = "opt -full" if mode == "addsub-mux-share" else _KEEP_UNDEFINED
+        doc = _elaborate(source_for_elab, top, elab_opts, work, elaboration_cache)
         changed = False
         if mode == "addsub-mux-share":
             changed = apply_addsub_mux_sharing(doc, top, use_sklansky=False)
@@ -655,7 +766,7 @@ def generate_rtlil_candidate(source_for_elab, original_source, top, mode, work_d
         if not changed:
             raise ValueError(f"No matching arithmetic structures for {mode}")
         submod = f"{top}__core2s"
-        post = "opt_expr -keepdc\nopt_merge\nopt_clean"
+        post = _KEEP_UNDEFINED
         if mode == "sklansky-level-opt" and partition_2state_subcircuit(doc, top, submod):
             post = (
                 f"cd {submod}\ntechmap\nopt -fast\n"
@@ -679,12 +790,7 @@ def generate_rtlil_candidate(source_for_elab, original_source, top, mode, work_d
     }
     if mode not in recipes:
         raise ValueError(f"Unknown RTLIL synthesis recipe: {mode}")
-    run_yosys(
-        f"read_verilog -sv input.v\nhierarchy -check -top {top}\nproc\nflatten\n"
-        "memory_map\nopt_expr -keepdc\nopt_merge\nopt_clean\nwrite_json ir.json",
-        work, name="elab"
-    )
-    doc = json.loads((work / "ir.json").read_text(encoding="utf-8"))
+    doc = _elaborate(source_for_elab, top, _KEEP_UNDEFINED, work, elaboration_cache)
     mod = doc["modules"][top]
     tainted = _tainted_bits(mod)
     has_seq = any(SEQ_CELL_RE.fullmatch(c["type"]) for c in mod["cells"].values())

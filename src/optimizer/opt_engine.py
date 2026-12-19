@@ -1,7 +1,9 @@
 """Generate a complete or patched RTL candidate while retaining the original external interface."""
 
+import json
 import re
 
+from src.optimizer.experience import split_skill, structural_features
 from src.optimizer.reflector import feedback
 from src.prompts.expert_optimizer import build_expert_rtl_prompt
 from src.utils.verilog_helper import (
@@ -25,10 +27,12 @@ class OptEngine:
     def __init__(self, client, top=None):
         self.client = client
         self.top = top
+        self.proposed_skill = None
 
     def optimize(self, verilog_code, metrics_history, failed_code=None, *,
                  critical_path=None, objective="area_and_delay", lessons=None,
-                 repair_error=None):
+                 repair_error=None, experience=None, experience_warnings=None):
+        self.proposed_skill = None
         top = self.top or top_name(verilog_code)
         repair_mode = bool(failed_code or repair_error)
         prompt = build_expert_rtl_prompt(
@@ -42,7 +46,30 @@ class OptEngine:
             prompt += feedback(metrics_history, lessons=lessons, repair_error=repair_error)
         if failed_code and failed_code != verilog_code and len(failed_code) <= 12000:
             prompt += "\nPrevious rejected candidate to repair:\n" + failed_code
+        if experience is not None:
+            if experience:
+                prompt += (
+                    "\nPrior tool-verified examples from other designs (optional hints that require "
+                    "checking applicability here): " + json.dumps(list(experience.values()), ensure_ascii=False)
+                )
+            if experience_warnings:
+                prompt += (
+                    "\nAvoid (tool-verified anti-patterns from prior failures): "
+                    + json.dumps(list(experience_warnings.values()), ensure_ascii=False)
+                )
+            tags = sorted(structural_features(verilog_code))
+            if tags:
+                prompt += (
+                    "\nOptional metadata: inside the module code block, or before the first SEARCH block, "
+                    'you may add one single-line comment // rtl-experience: {"tags": ["TAG"], '
+                    '"strategy": "...", "conditions": "..."}. Describe the actual edit with a reusable '
+                    "strategy (200 characters max) and applicability conditions (140 characters max). "
+                    f"Use one to four of these tags: {', '.join(tags)}."
+                )
         reply = self.client.generate(prompt)
+        skill = None
+        if experience is not None:
+            reply, skill = split_skill(reply, verilog_code)
         if "<<<<<<< SEARCH" in reply and ">>>>>>> REPLACE" in reply:
             patch_base = failed_code if (failed_code and failed_code != verilog_code) else verilog_code
             try:
@@ -69,4 +96,5 @@ class OptEngine:
         if expected_spec.signature() != actual_spec.signature():
             diff = describe_signature_diff(expected_spec, actual_spec)
             raise ValueError(f"Top port or parameter signature mismatch ({diff})")
+        self.proposed_skill = skill
         return candidate

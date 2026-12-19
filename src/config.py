@@ -81,6 +81,8 @@ class OptimizationConfig:
 llm_config = LLMConfig(
     fallback_models=os.getenv("DEEPSEEK_FALLBACK_MODELS", ""),
     reasoning_effort=os.getenv("DEEPSEEK_REASONING_EFFORT", ""),
+    max_tokens=int(os.getenv("DEEPSEEK_MAX_TOKENS", "4096")),
+    timeout_seconds=int(os.getenv("DEEPSEEK_TIMEOUT_SECONDS", "60")),
 )
 yosys_config = YosysConfig()
 scoring_weights = ScoringWeights()

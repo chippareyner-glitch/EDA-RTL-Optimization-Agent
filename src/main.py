@@ -19,6 +19,12 @@ def main():
     parser.add_argument("--tb", type=Path, help="Icarus testbench with __VCD__ and optional __SEED__")
     parser.add_argument("--backend", choices=["deepseek", "local", "hybrid"], default="local")
     parser.add_argument("--rounds", type=int, default=None)
+    parser.add_argument("--model-rounds", type=int, default=2,
+                        help="Extra model rounds after the local budget in hybrid mode (default: 2)")
+    parser.add_argument("--experience", type=Path,
+                        help="SQLite file for optional cross-design optimization experience")
+    parser.add_argument("--no-polish", action="store_true",
+                        help="Disable post-model Phase 4 X-safe gate-level refinement")
     parser.add_argument("--max-depth", type=int)
     parser.add_argument("--token-limit", type=int, default=64000, help="Per-case model token budget")
     parser.add_argument(
@@ -31,7 +37,8 @@ def main():
     parser.add_argument("--out", type=Path, default=OUTPUT_DIR / "agent")
     args = parser.parse_args()
     rounds = args.rounds if args.rounds is not None else (5 if args.backend == "deepseek" else 12)
-    if rounds < 0 or args.token_limit <= 0 or (args.max_depth is not None and args.max_depth < 0):
+    if (rounds < 0 or args.model_rounds < 0 or args.token_limit <= 0
+            or (args.max_depth is not None and args.max_depth < 0)):
         parser.error("Invalid iteration count, token budget or depth limit")
     if args.public and (args.top or args.tb or (args.public == "all" and args.candidate)):
         parser.error("Use --rtl for a custom top/TB, or specify one case for --candidate")
@@ -58,6 +65,9 @@ def main():
                 token_limit=args.token_limit,
                 max_depth=args.max_depth,
                 candidates=args.candidate,
+                model_rounds=args.model_rounds,
+                experience_path=args.experience,
+                polish_after_model=not args.no_polish,
             )
             row = {
                 k: result[k]
@@ -69,14 +79,18 @@ def main():
                     "runtime_s",
                     "prompt_tokens",
                     "completion_tokens",
+                    "api_attempts",
+                    "model_rounds",
+                    "model_status",
+                    "experience_error",
                     "meets_depth_limit",
                 )
             }
             row["report"] = (directory / "report.json").relative_to(args.out.resolve()).as_posix()
             if not result["meets_depth_limit"] or (
                 args.backend == "deepseek"
-                and any(not r["candidate"] for r in result["rounds"])
-                and not any(r["candidate"] for r in result["rounds"])
+                and result["model_rounds"]
+                and not any(r["source"] == "deepseek" and r["candidate"] for r in result["rounds"])
             ):
                 ok = False
         except (RuntimeError, ValueError, OSError) as exc:

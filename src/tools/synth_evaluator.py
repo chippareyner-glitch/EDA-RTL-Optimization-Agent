@@ -174,6 +174,38 @@ def extract_critical_path_info(module, library):
     }
 
 
+# Course demo flow (opti_demo/run_demo.sh gen_ys), with two deterministic fixes:
+# `flatten` so hierarchical RTL is not read as an empty top shell, and `ltp -noff`
+# because plain `ltp` walks through FF feedback loops and its length is order-dependent.
+# FFs stay generic `$_DFF*` cells, so this area counts combinational cells only.
+DEMO_SCRIPT = (
+    "read_verilog -sv @RTL@\nread_liberty -lib @LIB@\nhierarchy -check -top @TOP@\n"
+    "proc\nflatten\nopt\ntechmap\nopt\nabc -liberty @LIB@\nopt_clean\n"
+    "stat -liberty @LIB@ @TOP@\nltp -noff @TOP@\n"
+)
+
+
+class DemoEvaluator:
+    """Secondary PPA reading that mirrors the course demo scoring script."""
+
+    def __init__(self, liberty=None, yosys_bin=None, timeout=None):
+        self.liberty = Path(liberty or os.environ.get("LIB_FILE") or
+                            YOSYS_DIR / "NangateOpenCellLibrary_typical.lib").resolve()
+        self.yosys_bin = yosys_bin
+        self.timeout = timeout or yosys_config.timeout_synth
+
+    def evaluate(self, rtl_path, top_module, work_dir):
+        script = DEMO_SCRIPT.replace("@TOP@", check_top(top_module)).replace(
+            "@RTL@", yosys_path(rtl_path)).replace("@LIB@", yosys_path(self.liberty))
+        log = run_yosys(script, Path(work_dir), name="demo", timeout=self.timeout,
+                        yosys_bin=self.yosys_bin)
+        area = re.findall(r"Chip area for (?:top )?module '[^']*': ([0-9.]+)", log)
+        depth = re.findall(r"\(length=([0-9]+)\)", log)
+        if not depth:
+            raise RuntimeError(f"Demo flow produced no ltp length (log: {work_dir})")
+        return Metrics(float(area[-1]) if area else 0.0, int(depth[-1]))
+
+
 class SynthEvaluator:
     def __init__(self, liberty=None, yosys_bin=None, timeout=None):
         self.liberty = Path(liberty or os.environ.get("LIB_FILE") or

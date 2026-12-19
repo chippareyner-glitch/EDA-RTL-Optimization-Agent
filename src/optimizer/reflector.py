@@ -3,6 +3,14 @@
 import re
 
 
+PAIR_RE = re.compile(r"gold\s*=\s*([0-9a-fA-FxXzZ']+)[,\s]+(?:vs\s+)?opt\s*=\s*([0-9a-fA-FxXzZ']+)")
+
+
+def _has_xz(literal):
+    val = re.sub(r"^\d+'[bhdoBHDO]", "", literal.strip())
+    return bool(re.search(r"[xXzZ]", val))
+
+
 def classify_failure(message):
     """Return (failure_tag, repair_directive) for a concise high-signal feedback loop."""
     text = str(message or "")
@@ -22,7 +30,21 @@ def classify_failure(message):
             "SYNTAX_ERROR",
             "Fix the cited Verilog syntax/construct issue; output only pure synthesizable RTL or valid SEARCH/REPLACE blocks.",
         )
-    if ("x" in low and ("gold=" in low or "opt=" in low or "mismatch" in low or "4-state" in low or "four_state" in low)) or "1'bx" in low:
+    pairs = PAIR_RE.findall(text)
+    if pairs:
+        gold_has_xz = any(_has_xz(g) for g, _ in pairs)
+        opt_has_xz = any(_has_xz(o) for _, o in pairs)
+        if gold_has_xz:
+            return (
+                "FOUR_STATE_X",
+                "Preserve explicit 4-state 'x'/'z' outputs on unused/invalid branches; never fold 'x' constants to 0/1.",
+            )
+        if opt_has_xz:
+            return (
+                "UNINTENDED_X",
+                "Candidate produced unexpected 'x'/'z' where reference is 0/1; check out-of-range bit/part selects, undriven wires, or uninitialized regs.",
+            )
+    if "4-state" in low or "four_state" in low or "1'bx" in low:
         return (
             "FOUR_STATE_X",
             "Preserve explicit 4-state 'x'/'z' outputs on unused/invalid branches; never fold 'x' constants to 0/1.",
@@ -75,9 +97,24 @@ def feedback(history, lessons=None, *, repair_error=None):
     parts = []
     if lessons:
         parts.append("Trajectory lessons: " + " | ".join(lessons[-4:]))
-    raw_msg = repair_error or (history[-1].get("message", "") if history else "")
-    if raw_msg:
-        tag, directive = classify_failure(raw_msg)
+    if repair_error:
+        tag, directive = classify_failure(repair_error)
         parts.append(f"Repair directive [{tag}]: {directive}")
-        parts.append("Last attempt: " + diagnostic(raw_msg))
+        parts.append("Last attempt: " + diagnostic(repair_error))
+    elif history:
+        last = history[-1]
+        raw_msg = last.get("message", "")
+        if raw_msg:
+            if last.get("verified") is True and last.get("accepted") is True:
+                parts.append("Last verified best: " + diagnostic(raw_msg))
+                parts.append("Goal: Find a strictly better equivalent design without exceeding depth.")
+            elif last.get("verified") is True and last.get("accepted") is False:
+                parts.append("Last attempt (equivalent, no PPA gain): " + diagnostic(raw_msg))
+                parts.append("Goal: Try a distinct equivalent architecture with lower area or depth.")
+            elif "verified" not in last and "accepted" not in last:
+                parts.append("Reference: " + diagnostic(raw_msg))
+            else:
+                tag, directive = classify_failure(raw_msg)
+                parts.append(f"Repair directive [{tag}]: {directive}")
+                parts.append("Last attempt: " + diagnostic(raw_msg))
     return "\n" + "\n".join(parts)

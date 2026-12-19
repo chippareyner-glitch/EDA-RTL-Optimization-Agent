@@ -60,3 +60,32 @@
 - [x] **T7.2**: Fail-Fast 四级验证金字塔（静态 -> 50ms 编译探针 & 行号报错 -> 快速仿真 -> 形式化证明） `[DONE: Antigravity]` `[Lead: Antigravity]`
 - [x] **T7.3**: 轮内即时微修、局部 `SEARCH/REPLACE` 补丁模式、精细端口差异诊断与 `hybrid` 闭环 `[DONE: Antigravity]` `[REVIEW: Codex]`
 - [x] **T7.4**: 全套闭环回归测试（26/26 通过）与公开集速度/稳定性验证（202.96s, 8/8 WIN） `[DONE: Antigravity]`
+
+### 优化依据调研
+
+- [x] **当前项目优化依据**：复现公开集，核对课程 demo 口径，定位运行瓶颈，试测算术候选 `[DONE: Codex]`
+- [x] **T8.1**：无符号部分积乘法识别与四态保护已接入，域外样本面积下降 8.82% `[DONE: Codex]`
+- [x] **T8.2**：同次运行内复用 Yosys 展开，公开集 8/8 双验证通过且最终 RTL 字节一致 `[REVIEW: Antigravity]`
+- [x] **T8.3**：MAC 隔离候选的 8 个已定义控制状态单步证明全部通过 `[DONE: Codex]`
+- [x] **T9.1**：离线复现 Agent 的本地预算被挤占、精炼起点被改写、跨用例重复重试和失败指标串轮 `[DONE: Codex]`
+- [x] **T9.2**：公开 Case 1 的 Gemini 单次真实请求及混合闭环复测完成 `[DONE: Codex]`
+
+### Phase 10: 论文驱动的后续优化 (E-Graph / Tech-Aware / 口径鲁棒) - 主导: Antigravity
+- [ ] **T10.1**：映射器在环 (mapper-in-the-loop) 扩展 ABC 配方组合与工艺感知回映射（ESyn / Emorphic 思路）余量实测 `[IN_PROGRESS: Antigravity]`
+- [ ] **T10.2**：课程 demo 口径双指标守卫 + 终稿单模块展平输出，消除层次化外壳导致的面积 0 / 深度 1 误读 `[IN_PROGRESS: Antigravity]`
+- [ ] **T10.3**：将胜出配方接入 Phase 4 并支持多轮组合直至不动点，公开集回归 `[IN_PROGRESS: Antigravity]`
+- [ ] **T10.4**：后续优化策略文档（ROVER / ESyn / Emorphic / EqMap / egglog / CIRCT 映射到本项目） `[IN_PROGRESS: Antigravity]`
+
+- [x] **T10.5**：评估下一步选题与最小对照实验 [DONE: Codex]
+- [x] **T10.6**：核对课程要求与自动规则发现论文、代码 [DONE: Codex]
+- [x] **T11.1**：接入可复用经验与可离线验证的 DeepSeek Agent（已完成 `deepseek-flash` / V4.1-Flash-1214 全量公开集联调，8/8 生成候选、28/28 单测通过） `[DONE: Joint]`
+
+### Phase 12: P0 诊断与后置精炼 + P1 Dr. RTL 长期经验库升级 - 主导: Antigravity
+- [x] **T12.1**：修复 `reflector.py` 成功轮误报 `[REJECTED]`、区分 `UNINTENDED_X` 与 `FOUR_STATE_X`，以及 `runner.py` 避免 `Repeated RTL` 同轮空转重试 `[DONE: Antigravity]` `[REVIEW: Codex]`
+- [x] **T12.2**：在 `runner.py` 接入模型后轻量 Phase 4 门级精炼（`xsafe-*`），并离线验证 `case5` 创新高 `147.896 µm², d=10`、`case6` 保住 `222.642 µm², d=5` `[DONE: Antigravity]`
+- [x] **T12.3**：升级 `experience.py` 支持 Dr. RTL 四档置信度（`low`/`medium`/`high`/`do_not_use`）、动态晋升/降级、失败反模式与轻量结构特征 `[DONE: Antigravity]` `[REVIEW: Codex]`
+- [x] **T12.4**：构建离线经验提取器 `experience_seed.py`（Public Cases 1~8 生成 `17 skill + 7 do_not_use` 种子库）并完成 6 个域外电路族 A/B/C 线上消融（C 组通过率 `66.7%` vs A `44.4%` / B `55.6%`，总耗时降 `34.5%`，实耗 `93,943` tokens） `[DONE: Antigravity]` `[REVIEW: Codex]`
+
+### Phase 13: 归因修复、报告更新与精简版 ASPEN 规则验证引擎（0 API） - 主导: Antigravity
+- [x] **T13.1**：修复 `experience.py` 的 `record_outcome` 按独立电路族去重统计（消除单电路 2 次失败连坐降级），更新 [docs/大作业设计报告.md](file:///e:/EDAhomework/docs/大作业设计报告.md) 第 5 节 `[DONE: Antigravity]` `[REVIEW: Codex]`
+- [x] **T13.2**：构建精简版 ASPEN 受限表达式 DSL（`rule_dsl.py`）、多宽 Yosys SAT + `&fraig -y` 形式验证与 Nangate45 筛选器（`rule_verifier.py`）及种子规则库（`rule_engine.py`），验证 12 条规则（2 条 `verified:ppa=1`、8 条 `verified:ppa=0`、2 条陷阱 `rejected`），33/33 测试通过 `[DONE: Antigravity]` `[REVIEW: Codex]`
