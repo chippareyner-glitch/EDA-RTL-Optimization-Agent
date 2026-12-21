@@ -32,23 +32,266 @@ def output_ports(gold_path, opt_path, top):
     return ports
 
 
-def _module_traits(module):
-    """Return (has_sequential_cells, has_undef_bits) for an elaborated RTLIL module."""
-    has_seq = False
-    has_undef = False
+def _has_undef_bits(module):
+    """Return True if an elaborated module has any 'x'/'z' bit or parameter."""
     for port in module.get("ports", {}).values():
         if any(b in ("x", "z") for b in port.get("bits", [])):
-            has_undef = True
+            return True
     for cell in module.get("cells", {}).values():
-        if SEQ_CELL_RE.fullmatch(cell["type"]):
-            has_seq = True
         for bits in cell.get("connections", {}).values():
             if any(b in ("x", "z") for b in bits):
-                has_undef = True
+                return True
         for val in cell.get("parameters", {}).values():
             if isinstance(val, str) and any(ch in val.lower() for ch in ("x", "z")):
-                has_undef = True
-    return has_seq, has_undef
+                return True
+    return False
+
+
+def _sanitize_xz_to_zero(module):
+    """Return a copy of a module with 'x'/'z' and undriven input bits replaced by '0'."""
+    out = json.loads(json.dumps(module))
+    driven = set()
+    for port in out.get("ports", {}).values():
+        if port.get("direction") == "input":
+            driven.update(b for b in port.get("bits", []) if isinstance(b, int))
+    for cell in out["cells"].values():
+        pdirs = cell.get("port_directions", {})
+        for pname, bits in cell["connections"].items():
+            if pdirs.get(pname) == "output":
+                driven.update(b for b in bits if isinstance(b, int))
+    for cell in out["cells"].values():
+        pdirs = cell.get("port_directions", {})
+        conns = cell["connections"]
+        for pname, bits in list(conns.items()):
+            is_out = pdirs.get(pname) == "output"
+            if any(b in ("x", "z") or (not is_out and isinstance(b, int) and b not in driven) for b in bits):
+                conns[pname] = [
+                    "0" if (b in ("x", "z") or (not is_out and isinstance(b, int) and b not in driven)) else b
+                    for b in bits
+                ]
+    return out
+
+
+def _build_x_reachability_monitor(module):
+    """Build a conservative 2-state combinational monitor proving no 'x'/'z' reaches any output.
+
+    Sound under IEEE 1364 4-state semantics (assuming 2-state primary inputs, matching
+    `sat -set-def-inputs`):
+    - Any sequential cell, inout port, x/z port bit, or x/z cell parameter bails out.
+    - 'x'/'z' constant bits and undriven internal wire bits inject taint=1.
+    - `$mux`/`$pmux` route per-bit taint via the clean select signal and force taint=1
+      whenever any select bit is tainted (by DAG induction, when select taint is 0 the
+      clean select equals the exact 4-state select value).
+    - All other cells conservatively OR the taint of every input bit onto every output
+      bit, rejecting `0 * x`, `x ^ x`, `$eqx`/`$nex`, arithmetic, etc. unless blocked by
+      a provably clean downstream mux.
+    """
+    if any(SEQ_CELL_RE.fullmatch(c["type"]) for c in module["cells"].values()):
+        return None, None
+    for port in module.get("ports", {}).values():
+        if port.get("direction") not in {"input", "output"}:
+            return None, None
+        if any(b in ("x", "z") for b in port.get("bits", [])):
+            return None, None
+    for cell in module["cells"].values():
+        for val in cell.get("parameters", {}).values():
+            if isinstance(val, str) and any(ch in val.lower() for ch in ("x", "z")):
+                return None, None
+
+    max_bit = 1
+    driven_bits = set()
+    for port in module["ports"].values():
+        max_bit = max([max_bit] + [b for b in port["bits"] if isinstance(b, int)])
+        if port["direction"] == "input":
+            driven_bits.update(b for b in port["bits"] if isinstance(b, int))
+    for net in module.get("netnames", {}).values():
+        max_bit = max([max_bit] + [b for b in net["bits"] if isinstance(b, int)])
+    for cell in module["cells"].values():
+        pdirs = cell.get("port_directions", {})
+        for pname, bits in cell["connections"].items():
+            max_bit = max([max_bit] + [b for b in bits if isinstance(b, int)])
+            if pdirs.get(pname) == "output":
+                driven_bits.update(b for b in bits if isinstance(b, int))
+
+    def new_bit():
+        nonlocal max_bit
+        max_bit += 1
+        return max_bit
+
+    taint_map = {}
+    for port in module["ports"].values():
+        if port["direction"] == "input":
+            for b in port["bits"]:
+                if isinstance(b, int):
+                    taint_map[b] = "0"
+
+    def get_t(b):
+        if b in ("x", "z"):
+            return "1"
+        if b in ("0", "1"):
+            return "0"
+        if b not in driven_bits:
+            return "1"
+        if b not in taint_map:
+            taint_map[b] = new_bit()
+        return taint_map[b]
+
+    cells = {}
+    cid = count(1)
+
+    def gate_reduce_or(bits):
+        uniq = []
+        seen = set()
+        for b in bits:
+            if b == "1":
+                return "1"
+            if b == "0" or b in seen:
+                continue
+            seen.add(b)
+            uniq.append(b)
+        if not uniq:
+            return "0"
+        if len(uniq) == 1:
+            return uniq[0]
+        out = new_bit()
+        cells[f"$xr_or_{next(cid)}"] = {
+            "hide_name": 1, "type": "$reduce_or",
+            "parameters": {"A_SIGNED": 0, "A_WIDTH": len(uniq), "Y_WIDTH": 1},
+            "attributes": {}, "port_directions": {"A": "input", "Y": "output"},
+            "connections": {"A": uniq, "Y": [out]},
+        }
+        return out
+
+    def gate_mux(sel, a, b):
+        if a == b:
+            return a
+        if sel == "0":
+            return a
+        if sel == "1":
+            return b
+        out = new_bit()
+        cells[f"$xr_mux_{next(cid)}"] = {
+            "hide_name": 1, "type": "$mux",
+            "parameters": {"WIDTH": 1},
+            "attributes": {},
+            "port_directions": {"A": "input", "B": "input", "S": "input", "Y": "output"},
+            "connections": {"A": [a], "B": [b], "S": [sel], "Y": [out]},
+        }
+        return out
+
+    def connect_out(orig_b, taint_b):
+        if not isinstance(orig_b, int):
+            return
+        target = get_t(orig_b)
+        if target in ("0", "1", taint_b):
+            return
+        cells[f"$xr_buf_{next(cid)}"] = {
+            "hide_name": 1, "type": "$pos",
+            "parameters": {"A_SIGNED": 0, "A_WIDTH": 1, "Y_WIDTH": 1},
+            "attributes": {}, "port_directions": {"A": "input", "Y": "output"},
+            "connections": {"A": [taint_b], "Y": [target]},
+        }
+
+    def clean_bit(b):
+        return "0" if b in ("x", "z") else b
+
+    for cname, cell in module["cells"].items():
+        ctype = cell["type"]
+        conns = cell["connections"]
+        pdirs = cell.get("port_directions", {})
+        clean_conns = {p: [clean_bit(b) for b in bs] for p, bs in conns.items()}
+        cells[cname] = {**cell, "attributes": {}, "connections": clean_conns}
+
+        if ctype == "$mux" and len(conns.get("S", ())) == 1 and len(conns.get("A", ())) == len(conns.get("B", ())) == len(conns.get("Y", ())):
+            s_orig = conns["S"][0]
+            s_clean = clean_bit(s_orig)
+            s_t = get_t(s_orig)
+            for a_b, b_b, y_b in zip(conns["A"], conns["B"], conns["Y"]):
+                connect_out(y_b, gate_reduce_or([s_t, gate_mux(s_clean, get_t(a_b), get_t(b_b))]))
+        elif ctype == "$pmux" and conns.get("S") and conns.get("Y") and len(conns.get("A", ())) == len(conns["Y"]) and len(conns.get("B", ())) == len(conns["Y"]) * len(conns["S"]):
+            s_orig = conns["S"]
+            s_clean = [clean_bit(b) for b in s_orig]
+            s_t = gate_reduce_or([get_t(b) for b in s_orig])
+            width = len(conns["Y"])
+            for i in range(width):
+                acc = get_t(conns["A"][i])
+                for k, sb in enumerate(s_clean):
+                    acc = gate_mux(sb, acc, get_t(conns["B"][k * width + i]))
+                connect_out(conns["Y"][i], gate_reduce_or([s_t, acc]))
+        else:
+            in_ts = [get_t(b) for p, bs in conns.items() if pdirs.get(p) != "output" for b in bs]
+            cell_t = gate_reduce_or(in_ts)
+            for p, bs in conns.items():
+                if pdirs.get(p) == "output":
+                    for ob in bs:
+                        connect_out(ob, cell_t)
+
+    out_ts = []
+    ports = {}
+    for pname, port in module["ports"].items():
+        if port["direction"] == "input":
+            ports[pname] = port
+        else:
+            out_ts.extend(get_t(b) for b in port["bits"])
+    trigger = gate_reduce_or(out_ts)
+    if trigger in ("0", "1"):
+        return None, trigger == "0"
+    ports["__x_reach"] = {"direction": "output", "bits": [trigger]}
+    return {"modules": {"xmon": {"attributes": {}, "ports": ports, "cells": cells, "netnames": {}}}}, None
+
+
+def _has_undriven_bits(module):
+    """Return True if any cell input or output port reads a wire bit with no driver."""
+    driven = set()
+    for port in module.get("ports", {}).values():
+        if port.get("direction") == "input":
+            driven.update(b for b in port.get("bits", []) if isinstance(b, int))
+    for cell in module.get("cells", {}).values():
+        pdirs = cell.get("port_directions", {})
+        for pname, bits in cell["connections"].items():
+            if pdirs.get(pname) == "output":
+                driven.update(b for b in bits if isinstance(b, int))
+    for port in module.get("ports", {}).values():
+        if port.get("direction") == "output":
+            if any(isinstance(b, int) and b not in driven for b in port.get("bits", [])):
+                return True
+    for cell in module.get("cells", {}).values():
+        pdirs = cell.get("port_directions", {})
+        for pname, bits in cell["connections"].items():
+            if pdirs.get(pname) != "output":
+                if any(isinstance(b, int) and b not in driven for b in bits):
+                    return True
+    return False
+
+
+def _prove_module_x_free(module, work, name, *, timeout=15.0, yosys_bin=None):
+    """Return True only if no 'x'/'z' or undriven bit in combinational `module` can reach any output."""
+    if not _has_undef_bits(module) and not _has_undriven_bits(module):
+        return True
+    monitor, static_result = _build_x_reachability_monitor(module)
+    if static_result is not None:
+        return static_result
+    if monitor is None:
+        return False
+    sub = Path(work) / name
+    sub.mkdir(parents=True, exist_ok=True)
+    (sub / "xmon.json").write_text(json.dumps(monitor), encoding="utf-8")
+    proof = sub / "xproof.txt"
+    proof.unlink(missing_ok=True)
+    script = (
+        "read_json xmon.json\n"
+        "hierarchy -top xmon\n"
+        "opt_expr\nopt_merge\nopt_clean\n"
+        "techmap\nopt -fast\n"
+        'abc -script "+&get -n; &fraig -y; &put"\n'
+        "opt_expr\nopt_merge\nopt_clean\n"
+        f"tee -o {proof.name} sat -verify -prove __x_reach 0 xmon\n"
+    )
+    try:
+        run_yosys(script, sub, name="xproof", timeout=timeout, yosys_bin=yosys_bin)
+        return proof.is_file() and "SUCCESS!" in proof.read_text(encoding="utf-8", errors="replace")
+    except (RuntimeError, OSError, ValueError):
+        return False
 
 
 def add_pipeline_observers(reference, candidate):
@@ -327,12 +570,40 @@ class FormalChecker:
 
             ref_mod = json.loads((work / "reference.json").read_text(encoding="utf-8"))["modules"]["reference"]
             cand_mod = json.loads((work / "candidate.json").read_text(encoding="utf-8"))["modules"]["candidate"]
-            ref_seq, ref_undef = _module_traits(ref_mod)
-            cand_seq, cand_undef = _module_traits(cand_mod)
-            has_seq = ref_seq or cand_seq
-            has_undef = ref_undef or cand_undef
+            has_seq = any(SEQ_CELL_RE.fullmatch(c["type"]) for c in ref_mod["cells"].values()) or any(
+                SEQ_CELL_RE.fullmatch(c["type"]) for c in cand_mod["cells"].values()
+            )
+            has_undef = _has_undef_bits(ref_mod) or _has_undef_bits(cand_mod) or _has_undriven_bits(ref_mod) or _has_undriven_bits(cand_mod)
 
             if not has_seq:
+                dead_x_cleared = False
+                if has_undef:
+                    remaining = deadline - monotonic()
+                    x_budget = min(max(remaining * 0.4, 0.0), 15.0)
+                    if x_budget > 0.5:
+                        ref_free = _prove_module_x_free(
+                            ref_mod, work, "xfree_ref", timeout=x_budget, yosys_bin=self.yosys_bin
+                        )
+                        cand_free = False
+                        if ref_free:
+                            rem2 = deadline - monotonic()
+                            cand_free = _prove_module_x_free(
+                                cand_mod, work, "xfree_cand",
+                                timeout=min(max(rem2 * 0.4, 0.0), 15.0), yosys_bin=self.yosys_bin,
+                            )
+                        if ref_free and cand_free:
+                            # Keep pair.il intact for exact 4-state witness queries on failure.
+                            (work / "reference_2s.json").write_text(
+                                json.dumps({"modules": {"reference": _sanitize_xz_to_zero(ref_mod)}}),
+                                encoding="utf-8",
+                            )
+                            (work / "candidate_2s.json").write_text(
+                                json.dumps({"modules": {"candidate": _sanitize_xz_to_zero(cand_mod)}}),
+                                encoding="utf-8",
+                            )
+                            has_undef = False
+                            dead_x_cleared = True
+
                 remaining = deadline - monotonic()
                 if remaining <= 0:
                     return False, f"Formal verification exceeded {self.timeout}s; see {work}"
@@ -349,11 +620,18 @@ class FormalChecker:
                           .replace("@INIT_MODE@", "")
                           .replace("@MAXSTEPS@", "")
                           .replace("proof.txt", proof.name))
+                if dead_x_cleared:
+                    script = script.replace(
+                        "read_rtlil pair.il",
+                        "read_json reference_2s.json\nread_json candidate_2s.json",
+                        1,
+                    )
                 try:
                     run_yosys(script, work, name="formal", timeout=remaining, yosys_bin=self.yosys_bin)
                     result = proof.read_text(encoding="utf-8", errors="replace")
                     if "SUCCESS!" in result:
-                        return True, f"Yosys SAT proved {', '.join(ports)} (default parameters)."
+                        note = "; dead-X eliminated" if dead_x_cleared else ""
+                        return True, f"Yosys SAT proved {', '.join(ports)} (default parameters{note})."
                 except RuntimeError as error:
                     result = proof.read_text(encoding="utf-8", errors="replace") if proof.exists() else ""
                     if "FAIL!" in result:

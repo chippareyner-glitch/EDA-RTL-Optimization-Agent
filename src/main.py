@@ -36,7 +36,7 @@ def main():
     )
     parser.add_argument("--out", type=Path, default=OUTPUT_DIR / "agent")
     args = parser.parse_args()
-    rounds = args.rounds if args.rounds is not None else (5 if args.backend == "deepseek" else 12)
+    rounds = args.rounds if args.rounds is not None else (5 if args.backend == "deepseek" else 15)
     if (rounds < 0 or args.model_rounds < 0 or args.token_limit <= 0
             or (args.max_depth is not None and args.max_depth < 0)):
         parser.error("Invalid iteration count, token budget or depth limit")

@@ -21,7 +21,7 @@ def main():
     parser.add_argument("--out", type=Path, default=OUTPUT_DIR / "rtlscout_benchmark")
     args = parser.parse_args()
 
-    rounds = args.rounds if args.rounds is not None else (5 if args.backend == "deepseek" else 12)
+    rounds = args.rounds if args.rounds is not None else (5 if args.backend == "deepseek" else 15)
     case_root = WORKSPACE_ROOT / "opti_demo_repo" / "opti_demo-main" / "case"
     args.out.mkdir(parents=True, exist_ok=True)
 

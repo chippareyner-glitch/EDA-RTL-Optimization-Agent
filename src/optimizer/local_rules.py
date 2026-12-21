@@ -394,7 +394,35 @@ def merge_opposite_cases(source, top):
     return pair.sub(rewrite, code)
 
 
+def apply_verified_aspen_rules(source, top):
+    """Apply formally verified, PPA-positive Lean ASPEN rules (seed + LLM-discovered)."""
+    from src.config import OUTPUT_DIR
+    from src.optimizer.rule_dsl import apply_rule_to_verilog
+    from src.optimizer.rule_verifier import RuleStore
+
+    code = uncomment(source)
+    rules = []
+    for db_rel in ("rule_library/verified_rules.sqlite3", "rule_library_llm/llm_rules.sqlite3"):
+        db_path = OUTPUT_DIR / db_rel
+        if db_path.is_file():
+            try:
+                rules.extend(RuleStore(db_path).load_verified_rules(require_ppa_gain=True))
+            except Exception:
+                continue
+    if not rules:
+        return code
+    current = code
+    changed_any = False
+    for rule in rules:
+        rewritten, changed = apply_rule_to_verilog(current, rule)
+        if changed:
+            current = rewritten
+            changed_any = True
+    return current if changed_any else code
+
+
 SOURCE_RULES = [
+    ("aspen-verified-rules", apply_verified_aspen_rules),
     ("share-mux-arithmetic", share_mux_arithmetic),
     ("merge-opposite-cases", merge_opposite_cases),
     ("shift-stage-order", shift_stage_order),
@@ -417,7 +445,10 @@ NETLIST_RULES = [
 RTLIL_ARITH_RULES = [
     "native-multiplier",
     "addsub-mux-share",
-    "hybrid-cmp-sub",
+    "cmp-sub-alt-odd",
+    "cmp-sub-all-sklansky",
+    "cmp-sub-all-native",
+    "cmp-sub-late-sklansky",
     "sklansky-arith",
     "sklansky-level-opt",
 ]
@@ -427,6 +458,9 @@ RTLIL_SYNTH_RULES = [
     "xsafe-simple-gates",
     "xsafe-deepsyn",
     "xsafe-level-aig",
+    "xsafe-dc2-bal-rw",
+    "xsafe-simple-bal",
+    "xsafe-deep-simp",
 ]
 
 
@@ -450,8 +484,10 @@ def _default_configuration(spec):
 
 
 def keep_other_configurations(gold, code, top):
+    from src.config import opt_config
+
     spec = interface(gold, top)
-    if not spec.parameters:
+    if not spec.parameters or not opt_config.wrap_param_specialization:
         return code
     condition = _default_configuration(spec)
     reserved = set(re.findall(rf"\b{IDENT}\b", gold + "\n" + code))

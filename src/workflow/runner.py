@@ -49,12 +49,15 @@ def _read_critical_path(synth_folder):
 
 
 def _extract_elab_module(wrapped_code, top):
-    """Recover standalone `<top>` module from `<top>__mapped` netlist for phase chaining."""
+    """Recover standalone `<top>` module from `<top>__mapped` or single-module netlist for phase chaining."""
     mapped_name = f"{top}__mapped"
     match = re.search(rf"\bmodule\s+{re.escape(mapped_name)}\b.*?\bendmodule\b", wrapped_code, re.S)
-    if not match:
-        return None
-    return re.sub(rf"(\bmodule\s+){re.escape(mapped_name)}\b", rf"\g<1>{top}", match.group(), count=1) + "\n"
+    if match:
+        return re.sub(rf"(\bmodule\s+){re.escape(mapped_name)}\b", rf"\g<1>{top}", match.group(), count=1) + "\n"
+    single = re.search(rf"\bmodule\s+{re.escape(top)}\b.*?\bendmodule\b", wrapped_code, re.S)
+    if single and "eda_gold_" not in single.group() and "eda_opt_" not in single.group():
+        return single.group() + "\n"
+    return None
 
 
 def run_case(rtl, out, *, top=None, tb=None, backend="local", rounds=10,
@@ -126,7 +129,10 @@ def run_case(rtl, out, *, top=None, tb=None, backend="local", rounds=10,
         "hints": {},
         "anti_hints": {},
         "repeat_streak": 0,
+        "formal_timeouts": 0,
         "model_polish_pool": [],
+        "deferred_arith_seeds": [],
+        "phase4_seeded_digests": set(),
         "working_source": source,
         "working_elab": source,
         "working_metrics": None,
@@ -244,6 +250,7 @@ def run_case(rtl, out, *, top=None, tb=None, backend="local", rounds=10,
             mode = RTLIL_SYNTH_RULES[ctx["synth_idx"]]
             ctx["synth_idx"] += 1
             try:
+                ctx["phase4_seeded_digests"].add(_struct_digest(ctx["working_elab"]))
                 code = generate_rtlil_candidate(
                     ctx["working_elab"], source, top, mode, folder / f"gen_{mode}",
                     elaboration_cache=elaboration_cache,
@@ -354,7 +361,12 @@ def run_case(rtl, out, *, top=None, tb=None, backend="local", rounds=10,
             }
 
     def _run_sec(path):
-        """Fail-fast SEC pyramid: run <1s simulation before formal SAT when a TB exists."""
+        """Fail-fast SEC pyramid: run <1s simulation before formal SAT when a TB exists.
+
+        Trips a per-case circuit breaker after 2 formal timeouts so hard hidden designs
+        do not waste 60s x N while strictly preserving formal equivalence (never accepts unproven RTL).
+        """
+        sim_msg = None
         if tb:
             passed, sim_msg = sim.verify(str(gold), str(path), top, str(tb), str(path.parent / "sim"))
             if not passed:
@@ -364,15 +376,18 @@ def run_case(rtl, out, *, top=None, tb=None, backend="local", rounds=10,
                 }
                 (path.parent / "checks.json").write_text(json.dumps(checks, indent=2), encoding="utf-8")
                 return False, sim_msg
-            passed, formal_msg = formal.verify(gold, path, top, path.parent / "formal")
-            checks = {"formal": formal_msg, "simulation": sim_msg}
+        if ctx["formal_timeouts"] >= 2:
+            msg = "Skipped formal check after repeated timeouts on this design (unproven; safe fallback preserved)"
+            checks = {"formal": msg, "simulation": sim_msg}
             (path.parent / "checks.json").write_text(json.dumps(checks, indent=2), encoding="utf-8")
-            return passed, formal_msg if not passed else sim_msg
+            return False, msg
 
         passed, formal_msg = formal.verify(gold, path, top, path.parent / "formal")
-        checks = {"formal": formal_msg, "simulation": None}
+        if not passed and "timed out" in str(formal_msg).lower():
+            ctx["formal_timeouts"] += 1
+        checks = {"formal": formal_msg, "simulation": sim_msg}
         (path.parent / "checks.json").write_text(json.dumps(checks, indent=2), encoding="utf-8")
-        return passed, formal_msg
+        return passed, (formal_msg if not passed else (sim_msg or formal_msg))
 
     def verify(state):
         path = Path(state["candidate"])
@@ -495,6 +510,28 @@ def run_case(rtl, out, *, top=None, tb=None, backend="local", rounds=10,
             except (OSError, RuntimeError, ValueError) as exc:
                 entry["message"] = diagnostic(exc)
 
+        # Deferred pruning (Phase 20 reuse): keep depth-feasible cmp-sub-* seeds whose raw area
+        # stayed near baseline so Phase 4b (`xsafe-deepsyn` / `xsafe-deep-simp`) can recover area.
+        if (
+            backend != "deepseek"
+            and candidate_path
+            and metrics
+            and str(state["label"]).startswith("cmp-sub-")
+            and (state["verified"] or "skipped sec" in str(state.get("message", "")).lower())
+        ):
+            limit = state["baseline"]["depth"] if max_depth is None else max_depth
+            if metrics["depth"] <= limit and metrics["area"] <= state["baseline"]["area"] * 1.15:
+                extracted_def = _extract_elab_module(
+                    Path(candidate_path).read_text(encoding="utf-8"), top
+                )
+                if extracted_def:
+                    ctx["deferred_arith_seeds"].append({
+                        "label": state["label"],
+                        "raw_source": extracted_def,
+                        "metrics": dict(metrics),
+                        "digest": _struct_digest(extracted_def),
+                    })
+
         if seed:
             if not state["verified"] and candidate_path:
                 prop = Path(candidate_path).with_name("proposal.v")
@@ -552,6 +589,79 @@ def run_case(rtl, out, *, top=None, tb=None, backend="local", rounds=10,
     flow.add_conditional_edges("assess", lambda s: END if s["stop"] or s["round"] >= round_limit else "generate")
     state = flow.compile().invoke({}, {"recursion_limit": 4 * max(round_limit, 1) + 16})
 
+    def _run_polish_pass(seeds, recipes, prefix, tag):
+        records = []
+        for s_idx, item in enumerate(seeds, start=1):
+            for mode in recipes:
+                pdir = run_dir / f"{prefix}_{s_idx}_{mode}"
+                pdir.mkdir(parents=True, exist_ok=True)
+                rec = {
+                    "seed_label": item["label"],
+                    "seed_metrics": item["metrics"],
+                    "source": f"{tag}:{mode}",
+                    "verified": False,
+                    "accepted": False,
+                }
+                try:
+                    code = generate_rtlil_candidate(
+                        item["raw_source"], source, top, mode, pdir / "gen",
+                        elaboration_cache=elaboration_cache,
+                    )
+                    cd = hashlib.sha256(code.strip().encode()).digest()
+                    sd = _struct_digest(code)
+                    if cd in seen or sd in seen_struct:
+                        rec["message"] = "Repeated RTL; skipped duplicate"
+                        records.append(rec)
+                        continue
+                    seen.add(cd)
+                    seen_struct.add(sd)
+                    actual_spec = interface(code, top)
+                    if actual_spec.signature() != spec.signature():
+                        rec["message"] = f"Top port or parameter signature mismatch ({describe_signature_diff(spec, actual_spec)})"
+                        records.append(rec)
+                        continue
+                    cand_path = pdir / "candidate.v"
+                    cand_path.write_text(code, encoding="utf-8")
+                    metrics, _ = measure(str(cand_path), pdir / "synth")
+                    rec["metrics"] = metrics
+                    rec["candidate"] = cand_path.relative_to(run_dir).as_posix()
+                    if not improves(metrics, state["best"], state["baseline"], max_depth):
+                        rec["message"] = f"Area={metrics['area']}, depth={metrics['depth']}; skipped SEC (does not beat incumbent)"
+                        records.append(rec)
+                        continue
+                    passed, sec_msg = _run_sec(cand_path)
+                    rec["verified"] = passed
+                    rec["message"] = diagnostic(sec_msg)
+                    if passed:
+                        rec["accepted"] = True
+                        state["best"] = metrics
+                        state["path"] = str(cand_path)
+                        rec["message"] = f"Area={metrics['area']}, depth={metrics['depth']}; new best ({tag})"
+                except (OSError, RuntimeError, ValueError) as exc:
+                    rec["message"] = diagnostic(exc)
+                records.append(rec)
+        return records
+
+    deferred_polish = []
+    if backend != "deepseek" and ctx["deferred_arith_seeds"]:
+        deferred_seen = set(ctx["phase4_seeded_digests"])
+        deferred_seeds = []
+        # Deduplicate and keep up to 3 promising depth-feasible cmp-sub-* seeds not yet run through Phase 4.
+        for item in sorted(
+            ctx["deferred_arith_seeds"],
+            key=lambda x: (x["metrics"]["area"], x["metrics"]["depth"]),
+        ):
+            if item["digest"] in deferred_seen:
+                continue
+            deferred_seen.add(item["digest"])
+            deferred_seeds.append(item)
+            if len(deferred_seeds) >= 3:
+                break
+        if deferred_seeds:
+            deferred_polish = _run_polish_pass(
+                deferred_seeds, ("xsafe-deepsyn", "xsafe-deep-simp"), "deferred_polish", "deferred-polish"
+            )
+
     post_polish = []
     if polish_after_model and ctx["model_polish_pool"]:
         # Pick up to 2 unique verified model/supplied raw-source seeds:
@@ -577,54 +687,7 @@ def run_case(rtl, out, *, top=None, tb=None, backend="local", rounds=10,
             seeds.append(item)
             if len(seeds) >= 2:
                 break
-        for s_idx, item in enumerate(seeds, start=1):
-            for mode in RTLIL_SYNTH_RULES:
-                pdir = run_dir / f"post_polish_{s_idx}_{mode}"
-                pdir.mkdir(parents=True, exist_ok=True)
-                rec = {
-                    "seed_label": item["label"],
-                    "seed_metrics": item["metrics"],
-                    "source": f"post-polish:{mode}",
-                    "verified": False,
-                    "accepted": False,
-                }
-                try:
-                    code = generate_rtlil_candidate(
-                        item["raw_source"], source, top, mode, pdir / "gen",
-                        elaboration_cache=elaboration_cache,
-                    )
-                    cd = hashlib.sha256(code.strip().encode()).digest()
-                    if cd in seen or _struct_digest(code) in seen_struct:
-                        rec["message"] = "Repeated RTL; skipped duplicate"
-                        post_polish.append(rec)
-                        continue
-                    seen.add(cd)
-                    seen_struct.add(_struct_digest(code))
-                    actual_spec = interface(code, top)
-                    if actual_spec.signature() != spec.signature():
-                        rec["message"] = f"Top port or parameter signature mismatch ({describe_signature_diff(spec, actual_spec)})"
-                        post_polish.append(rec)
-                        continue
-                    cand_path = pdir / "candidate.v"
-                    cand_path.write_text(code, encoding="utf-8")
-                    metrics, _ = measure(str(cand_path), pdir / "synth")
-                    rec["metrics"] = metrics
-                    rec["candidate"] = cand_path.relative_to(run_dir).as_posix()
-                    if not improves(metrics, state["best"], state["baseline"], max_depth):
-                        rec["message"] = f"Area={metrics['area']}, depth={metrics['depth']}; skipped SEC (does not beat incumbent)"
-                        post_polish.append(rec)
-                        continue
-                    passed, sec_msg = _run_sec(cand_path)
-                    rec["verified"] = passed
-                    rec["message"] = diagnostic(sec_msg)
-                    if passed:
-                        rec["accepted"] = True
-                        state["best"] = metrics
-                        state["path"] = str(cand_path)
-                        rec["message"] = f"Area={metrics['area']}, depth={metrics['depth']}; new best (post-polish)"
-                except (OSError, RuntimeError, ValueError) as exc:
-                    rec["message"] = diagnostic(exc)
-                post_polish.append(rec)
+        post_polish = _run_polish_pass(seeds, RTLIL_SYNTH_RULES, "post_polish", "post-polish")
 
     dest = run_dir / "optimized.v"
     dest.write_bytes(Path(state["path"]).read_bytes())
@@ -661,6 +724,7 @@ def run_case(rtl, out, *, top=None, tb=None, backend="local", rounds=10,
         "elite_pool_size": len(ctx["elite"].entries) if ctx["elite"] else 0,
         "lessons": list(ctx["elite"].lessons) if ctx["elite"] else [],
         "rounds": state["history"],
+        "deferred_polish": deferred_polish,
         "post_polish": post_polish,
         "local_rounds": ctx["local_rounds"],
         "model_rounds": ctx["llm_calls"],

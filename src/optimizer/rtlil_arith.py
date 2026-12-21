@@ -523,8 +523,81 @@ def partition_2state_subcircuit(doc, top, submod_name):
     return True
 
 
+def _emit_single_module_with_header(spec, top, internal_name, netlist_verilog):
+    """Emit a single flat `<top>` module keeping original parameter header & symbolic port widths.
+
+    Used when `opt_config.wrap_param_specialization` is False so non-flattening evaluators
+    (e.g. run_demo.sh) report real chip area and depth instead of an empty wrapper shell.
+    """
+    m_head = re.search(rf"\bmodule\s+{re.escape(internal_name)}\s*\([^)]*\)\s*;", netlist_verilog, re.S)
+    if not m_head:
+        return re.sub(rf"(\bmodule\s+){re.escape(internal_name)}\b", rf"\g<1>{top}", netlist_verilog, count=1)
+    prefix = netlist_verilog[: m_head.start()]
+    rest = netlist_verilog[m_head.end() :]
+    if not spec.parameters:
+        return prefix + m_head.group(0).replace(f"module {internal_name}", f"module {top}", 1) + rest
+
+    # Extract original `#(...)` parameter clause verbatim to preserve names, order, and defaults.
+    p_match = re.search(r"#\s*\(", spec.header)
+    param_clause = ""
+    if p_match:
+        depth = 0
+        end = p_match.end() - 1
+        for idx in range(end, len(spec.header)):
+            if spec.header[idx] == "(":
+                depth += 1
+            elif spec.header[idx] == ")":
+                depth -= 1
+                if depth == 0:
+                    param_clause = spec.header[p_match.start() : idx + 1] + " "
+                    break
+    port_list = ", ".join(spec.ports.keys())
+    new_header = f"module {top} {param_clause}({port_list});"
+
+    # Preserve parameter defaults declared in module body (non-ANSI parameter style).
+    body_params = ""
+    if not p_match and spec.declarations:
+        p_lines = [ln for ln in spec.declarations.splitlines() if re.match(r"^\s*parameter\b", ln)]
+        if p_lines:
+            body_params = "\n" + "\n".join(p_lines)
+
+    # Protect `function ... endfunction` blocks before rewriting top-level port declarations.
+    fn_blocks = []
+
+    def _stash_fn(m):
+        fn_blocks.append(m.group(0))
+        return f"__EDA_FN_BLOCK_{len(fn_blocks) - 1}__"
+
+    body = re.sub(r"\bfunction\b.*?\bendfunction\b", _stash_fn, rest, flags=re.S)
+
+    def _restore_port_decl(m):
+        pname = m.group(1)
+        if pname not in spec.ports:
+            return m.group(0)
+        direction, shape, dims = spec.ports[pname]
+        sh = re.sub(r"\bsigned(?=\[|\S)", "signed ", shape)
+        sh = f"{sh} " if sh else ""
+        dm = f" {dims}" if dims else ""
+        return f"{direction} {sh}{pname}{dm};"
+
+    # Yosys emits one `input/output/inout ... <name>;` line per port in non-ANSI style.
+    body = re.sub(
+        rf"(?m)^\s*(?:input|output|inout)\s+(?:signed\s+)?(?:\[[^]]+\]\s+)?({IDENT})\s*;",
+        _restore_port_decl,
+        body,
+    )
+    for idx, block in enumerate(fn_blocks):
+        body = body.replace(f"__EDA_FN_BLOCK_{idx}__", block)
+    return prefix + new_header + body_params + body
+
+
 def _wrap_parameterized_netlist(source, top, internal_name, netlist_verilog):
+    from src.config import opt_config
+
     spec = interface(source, top)
+    if not spec.parameters or not opt_config.wrap_param_specialization:
+        # Single-module output by default (reversible via env WRAP_PARAM_SPECIALIZATION=1).
+        return _emit_single_module_with_header(spec, top, internal_name, netlist_verilog)
     original = f"{top}__generic"
     if any(re.search(rf"\b{re.escape(n)}\b", source) for n in (internal_name, original)):
         raise ValueError("Generated module name already used")
@@ -749,6 +822,18 @@ def generate_rtlil_candidate(source_for_elab, original_source, top, mode, work_d
         doc = _elaborate(source_for_elab, top, _KEEP_UNDEFINED, work, elaboration_cache)
         return _native_multiplier(doc, original_source, top)
 
+    if mode.startswith("cmp-sub-"):
+        from src.optimizer.strategy_executor import NAMED_CMP_SUB_PLANS, execute_cmp_sub_plan
+
+        plan = NAMED_CMP_SUB_PLANS.get(mode)
+        if plan is None:
+            raise ValueError(f"Unknown cmp_sub plan recipe: {mode}")
+        code, _, _ = execute_cmp_sub_plan(
+            source_for_elab, original_source, top, plan, work,
+            elaboration_cache=elaboration_cache, min_stages=2,
+        )
+        return code
+
     if mode in ("addsub-mux-share", "hybrid-cmp-sub", "sklansky-arith", "sklansky-level-opt"):
         elab_opts = "opt -full" if mode == "addsub-mux-share" else _KEEP_UNDEFINED
         doc = _elaborate(source_for_elab, top, elab_opts, work, elaboration_cache)
@@ -787,6 +872,9 @@ def generate_rtlil_candidate(source_for_elab, original_source, top, mode, work_d
         "xsafe-simple-gates": 'techmap\nopt -fast\nabc -g simple -script "+strash; dch; map -B 0.9"\nopt_clean',
         "xsafe-deepsyn": 'techmap\nopt -fast\nabc -g aig -script "+&get -n; &st; &deepsyn -I 4 -J 30 -T 2; &put"\nopt_clean',
         "xsafe-level-aig": 'techmap\nopt -fast\nabc -g aig -script "+strash; rewrite -l; refactor -l; rewrite -z -l; refactor -z -l; rewrite -l"\nopt_clean',
+        "xsafe-dc2-bal-rw": 'techmap\nopt -fast\nabc -g aig -script "+strash; dc2; balance; rewrite -l; balance"\nopt_clean',
+        "xsafe-simple-bal": 'techmap\nopt -fast\nabc -g simple -script "+strash; balance; rewrite -l; refactor -l; balance; dch; map -B 0.0"\nopt_clean',
+        "xsafe-deep-simp": 'techmap\nopt -fast\nabc -g simple -script "+&get -n; &st; &deepsyn -I 4 -J 30 -T 2 -A 100 -S 2; &put; strash; balance; dch; map -B 0.0"\nopt_clean',
     }
     if mode not in recipes:
         raise ValueError(f"Unknown RTLIL synthesis recipe: {mode}")
@@ -794,7 +882,11 @@ def generate_rtlil_candidate(source_for_elab, original_source, top, mode, work_d
     mod = doc["modules"][top]
     tainted = _tainted_bits(mod)
     has_seq = any(SEQ_CELL_RE.fullmatch(c["type"]) for c in mod["cells"].values())
-    if not tainted and (mode in ("xsafe-share", "xsafe-simple-gates") or not has_seq):
+    seq_direct_modes = (
+        "xsafe-share", "xsafe-simple-gates", "xsafe-dc2-bal-rw",
+        "xsafe-simple-bal", "xsafe-deep-simp",
+    )
+    if not tainted and (mode in seq_direct_modes or not has_seq):
         # Preserve native word-level width information when pure combinational or running share!
         run_yosys(
             f"read_verilog -sv input.v\nhierarchy -check -top {top}\nproc\nflatten\n"

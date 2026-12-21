@@ -250,3 +250,39 @@ endmodule
         self.assertFalse(passed)
         self.assertIn("witness", seq_msg)
         self.assertIn("t=", seq_msg)
+
+    def test_dead_x_reachability_monitor_soundness_and_speedup(self):
+        import json
+        from src.tools.formal_checker import _prove_module_x_free
+        from src.tools.yosys_runner import run_yosys
+
+        self.require_yosys()
+        traps = {
+            "gold_x": "module t(input a, output y); assign y = a ? 1'b1 : 1'bx; endmodule",
+            "mul_0x": "module t(input a, output [3:0] y); assign y = 4'd0 * (a ? 4'd1 : 4'bxxxx); endmodule",
+            "xor_xx": "module t(input a, output y); wire x = a ? 1'bx : 1'b0; assign y = x ^ x; endmodule",
+            "eqx_x": "module t(input a, output y); assign y = (a === 1'bx); endmodule",
+            "undriven_x": "module t(input a, output y); wire u; assign y = a ? u : 1'b0; endmodule",
+        }
+        for name, src in traps.items():
+            sub = self.work / f"trap_{name}"
+            sub.mkdir()
+            (sub / "t.v").write_text(src, encoding="utf-8")
+            run_yosys("read_verilog -sv t.v\nhierarchy -top t\nproc\nflatten\nopt_clean\nwrite_json t.json", sub, name="elab")
+            mod = json.loads((sub / "t.json").read_text(encoding="utf-8"))["modules"]["t"]
+            self.assertFalse(_prove_module_x_free(mod, sub, "chk"), f"{name} must not pass x-free proof")
+
+        # Dead procedural 'x' default inside mutually guarded branch is provably 2-state.
+        gcd_gold = Path("benchmarks/public/gcd/gcd_v4.v")
+        if gcd_gold.is_file():
+            cand = generate_rtlil_candidate(
+                gcd_gold.read_text(encoding="utf-8"),
+                gcd_gold.read_text(encoding="utf-8"),
+                "TopModule",
+                "cmp-sub-all-sklansky",
+                self.work / "gen_g4",
+            )
+            self.opt.write_text(cand, encoding="utf-8")
+            passed, msg = FormalChecker(timeout=30).verify(gcd_gold, self.opt, "TopModule", self.work / "g4_formal")
+            self.assertTrue(passed, msg)
+            self.assertIn("dead-X eliminated", msg)

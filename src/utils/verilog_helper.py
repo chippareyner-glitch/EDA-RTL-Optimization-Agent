@@ -117,7 +117,8 @@ def interface(source, top):
     if fields and re.match(rf"{PORT}\b", fields[0]):
         add(fields)
     else:
-        for decl in re.finditer(rf"\b{PORT}\b[^;]*;", body):
+        body_no_fn = re.sub(r"\bfunction\b.*?\bendfunction\b", " ", body, flags=re.S)
+        for decl in re.finditer(rf"\b{PORT}\b[^;]*;", body_no_fn):
             # Only the top module interface can supply these names.
             declarations.append(decl.group())
             add(split_fields(decl.group()[:-1]))

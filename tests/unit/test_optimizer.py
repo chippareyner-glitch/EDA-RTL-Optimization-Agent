@@ -353,6 +353,35 @@ class OptimizerTests(unittest.TestCase):
         self.assertEqual("rejected", st_bad)
         self.assertIn("Counterexample", reason_bad)
 
+    def test_formal_timeout_circuit_breaker(self):
+        from src.config import OUTPUT_DIR
+        from src.tools.synth_evaluator import Metrics
+        from src.workflow.runner import run_case
+
+        source = "module f(input a, b, output z); assign z = a & b; endmodule\n"
+        cands = [
+            f"module f(input a, b, output z); wire t{i} = a & b; assign z = t{i}; endmodule\n"
+            for i in range(4)
+        ]
+        model = MagicMock()
+        model.generate.side_effect = cands
+        model.active_model = "mock"
+        model.prompt_tokens = model.completion_tokens = model.attempts = 0
+        model.usage_unknown = False
+        with tempfile.TemporaryDirectory(dir=OUTPUT_DIR) as tmp:
+            root = Path(tmp)
+            rtl = root / "f.v"
+            rtl.write_text(source, encoding="utf-8")
+            with patch("src.workflow.runner.DeepSeekClient", return_value=model), \
+                 patch("src.workflow.runner.FormalChecker.verify", return_value=(False, "Yosys formal failed (timed out after 60s)")) as fm, \
+                 patch("src.workflow.runner.SynthEvaluator.evaluate", return_value=Metrics(10., 2)):
+                res, _ = run_case(rtl, root / "out", backend="deepseek", rounds=4)
+            # Stops calling formal after 2 timeouts while keeping baseline_fallback (never accepts unproven RTL)
+            self.assertEqual(2, fm.call_count)
+            self.assertEqual("baseline_fallback", res["selection"])
+            self.assertIn("repeated timeouts", res["rounds"][2]["message"])
+            self.assertIn("repeated timeouts", res["rounds"][3]["message"])
+
     def test_repeated_rtl_stops_wasting_retries(self):
         from src.config import OUTPUT_DIR
         from src.tools.synth_evaluator import Metrics
@@ -402,5 +431,181 @@ class OptimizerTests(unittest.TestCase):
             self.assertEqual({"area": 86., "depth": 9}, res["final"])
             self.assertEqual(1, len(res["post_polish"]))
             self.assertTrue(res["post_polish"][0]["accepted"])
+
+    def test_structure_analyzer_detects_key_opportunities(self):
+        from src.config import OUTPUT_DIR
+        from src.optimizer.structure_analyzer import analyze_rtl_file
+
+        cmp_sub_rtl = """module cs(input [7:0] a, b, c, output [7:0] y);
+  wire [7:0] s1 = (a >= b) ? (a - b) : a;
+  assign y = (s1 > c) ? (s1 - c) : s1;
+endmodule
+"""
+        mul_rtl = """module mm(input sel, input [3:0] a, b, c, d, output [7:0] y);
+  assign y = sel ? (a * b) : (c * d);
+endmodule
+"""
+        with tempfile.TemporaryDirectory(dir=OUTPUT_DIR) as tmp:
+            root = Path(tmp)
+            cs_path = root / "cs.v"
+            mm_path = root / "mm.v"
+            cs_path.write_text(cmp_sub_rtl, encoding="utf-8")
+            mm_path.write_text(mul_rtl, encoding="utf-8")
+            cs_rep = analyze_rtl_file(cs_path)
+            mm_rep = analyze_rtl_file(mm_path)
+
+        cs_opps = {o["kind"]: o for o in cs_rep["opportunities"]}
+        self.assertIn("cmp_sub_chain", cs_opps)
+        chain = cs_opps["cmp_sub_chain"]
+        self.assertEqual(2, chain["stages"])
+        self.assertEqual(1, chain["needs_neq_count"])
+        self.assertEqual("ge", chain["stage_summary"][0]["mode"])
+        self.assertEqual("gt", chain["stage_summary"][1]["mode"])
+        self.assertLess(chain["stage_summary"][0]["depth"], chain["stage_summary"][1]["depth"])
+
+        mm_opps = {o["kind"]: o for o in mm_rep["opportunities"]}
+        self.assertIn("mux_mul_bank", mm_opps)
+        self.assertEqual(2, mm_opps["mux_mul_bank"]["mul_count"])
+
+    def test_strategy_executor_omits_neq_and_proves_equivalence(self):
+        from src.config import OUTPUT_DIR
+        from src.optimizer.rtlil_arith import _KEEP_UNDEFINED, _elaborate
+        from src.optimizer.strategy_executor import (
+            _has_explicit_xz,
+            apply_cmp_sub_plan,
+            execute_cmp_sub_plan,
+        )
+        from src.tools.formal_checker import FormalChecker
+
+        rtl_src = """module cs2(input [5:0] a, b, c, output [5:0] y);
+  wire [5:0] s1 = (a >= b) ? (a - b) : a;
+  assign y = (s1 > c) ? (s1 - c) : s1;
+endmodule
+"""
+        loop_src = """module csl(input [5:0] a, b, output reg [5:0] y);
+  integer i;
+  reg [5:0] r;
+  reg [5:0] t;
+  always @(*) begin
+    r = a;
+    for (i = 0; i < 3; i = i + 1) begin
+      if (b != 0) begin
+        t = b + i[5:0];
+        if (r >= t) r = r - t;
+      end
+    end
+    y = r;
+  end
+endmodule
+"""
+        self.assertTrue(_has_explicit_xz("assign y = sel ? 8'hxx : a;"))
+        self.assertTrue(_has_explicit_xz("casez (s) 2'b1?: y = 1; endcase"))
+        self.assertFalse(_has_explicit_xz(rtl_src))
+
+        with tempfile.TemporaryDirectory(dir=OUTPUT_DIR) as tmp:
+            root = Path(tmp)
+            gold = root / "cs2.v"
+            gold.write_text(rtl_src, encoding="utf-8")
+            (root / "input.v").write_text(rtl_src, encoding="utf-8")
+            doc = _elaborate(rtl_src, "cs2", _KEEP_UNDEFINED, root, {})
+            changed, stats = apply_cmp_sub_plan(doc, "cs2", {"default_arch": "native"}, min_stages=2)
+            self.assertTrue(changed)
+            self.assertEqual({"stages": 2, "native": 2, "sklansky": 0, "kept": 0, "neq_saved": 1}, stats)
+
+            code, exec_stats, _ = execute_cmp_sub_plan(
+                rtl_src, rtl_src, "cs2", {"default_arch": "alt_odd"}, root / "exec", min_stages=2
+            )
+            self.assertEqual({"stages": 2, "native": 1, "sklansky": 1, "kept": 0, "neq_saved": 0}, exec_stats)
+            cand = root / "cand.v"
+            cand.write_text(code, encoding="utf-8")
+            ok, msg = FormalChecker().verify(gold, cand, "cs2", root / "formal")
+            self.assertTrue(ok, msg)
+
+            loop_gold = root / "csl.v"
+            loop_gold.write_text(loop_src, encoding="utf-8")
+            loop_code, loop_stats, _ = execute_cmp_sub_plan(
+                loop_src, loop_src, "csl", {"default_arch": "sklansky"}, root / "loop", min_stages=2
+            )
+            self.assertGreaterEqual(loop_stats["stages"], 2)
+            self.assertEqual(loop_stats["stages"], loop_stats["sklansky"])
+            loop_cand = root / "loop_cand.v"
+            loop_cand.write_text(loop_code, encoding="utf-8")
+            lok, lmsg = FormalChecker().verify(loop_gold, loop_cand, "csl", root / "loop_formal")
+            self.assertTrue(lok, lmsg)
+
+    def test_strategy_planner_parses_and_executes_with_mock_llm(self):
+        from src.config import OUTPUT_DIR
+        from src.optimizer.strategy_planner import (
+            parse_strategy_plan,
+            plan_and_optimize_cmp_sub,
+        )
+
+        raw = """```json
+{"name":"mix_ge_gt","rationale":"Use native on no-neq ge stage","per_stage":["native","sklansky"],"default_arch":"native","post_recipe":"none"}
+```"""
+        plan, post, rationale = parse_strategy_plan(raw, 2)
+        self.assertEqual(["native", "sklansky"], plan["per_stage"])
+        self.assertEqual("none", post)
+        self.assertIn("native", rationale)
+
+        with self.assertRaisesRegex(ValueError, "post_recipe"):
+            parse_strategy_plan('{"default_arch":"native","post_recipe":"bad_recipe"}', 2)
+
+        rtl_src = """module cs_p(input [5:0] a, b, c, output [5:0] y);
+  wire [5:0] s1 = (a >= b) ? (a - b) : a;
+  assign y = (s1 > c) ? (s1 - c) : s1;
+endmodule
+"""
+        mock_client = MagicMock()
+        mock_client.active_model = "mock"
+        mock_client.attempts = 2
+        mock_client.prompt_tokens = 100
+        mock_client.completion_tokens = 40
+        mock_client.generate.side_effect = [
+            raw,
+            raw,  # duplicate must be detected & skipped cleanly
+        ]
+        with tempfile.TemporaryDirectory(dir=OUTPUT_DIR) as tmp:
+            root = Path(tmp)
+            rtl = root / "cs_p.v"
+            rtl.write_text(rtl_src, encoding="utf-8")
+            res = plan_and_optimize_cmp_sub(
+                rtl, root / "out", max_rounds=2, client=mock_client
+            )
+        self.assertEqual(2, len(res["rounds"]))
+        self.assertEqual("duplicate_plan", res["rounds"][1]["status"])
+        self.assertIn("metrics", res["rounds"][0])
+        self.assertEqual(1, res["rounds"][0]["stats"]["neq_saved"])
+
+    def test_deferred_cmp_sub_polish_recovers_area_via_deepsyn(self):
+        from src.config import OUTPUT_DIR
+        from src.tools.synth_evaluator import Metrics
+        from src.workflow.runner import run_case
+
+        source = "module f(input a, b, output z); assign z = a & b; endmodule\n"
+        cmp_cand = "module f(input a, b, output z); wire t = a & b; assign z = t; endmodule\n"
+        polished = "module f(input a, b, output z); assign z = ~(~a | ~b); endmodule\n"
+        with tempfile.TemporaryDirectory(dir=OUTPUT_DIR) as tmp:
+            root = Path(tmp)
+            rtl = root / "f.v"
+            rtl.write_text(source, encoding="utf-8")
+            with patch("src.workflow.runner.SOURCE_RULES", []), \
+                 patch("src.workflow.runner.RTLIL_ARITH_RULES", ["cmp-sub-alt-odd"]), \
+                 patch("src.workflow.runner.RTLIL_SYNTH_RULES", []), \
+                 patch("src.workflow.runner.generate_rtlil_candidate", side_effect=[cmp_cand, polished, polished]), \
+                 patch("src.workflow.runner.FormalChecker.verify", return_value=(True, "proved")), \
+                 patch("src.workflow.runner.SynthEvaluator.evaluate", side_effect=[
+                     Metrics(100., 10),  # baseline
+                     Metrics(108., 8),   # cmp-sub-alt-odd: raw area > base, depth < base -> deferred!
+                     Metrics(88., 9),    # deferred-polish:xsafe-deepsyn wins!
+                 ]):
+                res, _ = run_case(rtl, root / "out", backend="local", rounds=5)
+            self.assertEqual({"area": 88., "depth": 9}, res["final"])
+            self.assertEqual("verified_candidate", res["selection"])
+            self.assertTrue(any(r["accepted"] and r["source"] == "deferred-polish:xsafe-deepsyn"
+                                for r in res["deferred_polish"]))
+
+
+
 
 
