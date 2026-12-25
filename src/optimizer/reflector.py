@@ -77,7 +77,7 @@ def diagnostic(text, limit=650):
     useful = [
         line for line in lines
         if re.search(
-            r"witness|gold=|opt=|line\s+\d+|error|fail|unproven|unproved|mismatch|port|parameter|signature|timeout|depth|area|counterexample|invalid|bmc",
+            r"witness|gold=|opt=|line\s+\d+|error|fail|unproven|unproved|mismatch|port|parameter|signature|timeout|delay|ps|depth|area|counterexample|invalid|bmc",
             line,
             re.I,
         )
@@ -107,10 +107,10 @@ def feedback(history, lessons=None, *, repair_error=None):
         if raw_msg:
             if last.get("verified") is True and last.get("accepted") is True:
                 parts.append("Last verified best: " + diagnostic(raw_msg))
-                parts.append("Goal: Find a strictly better equivalent design without exceeding depth.")
+                parts.append("Goal: Find a strictly better equivalent design without worsening real delay_ps (or depth) or area.")
             elif last.get("verified") is True and last.get("accepted") is False:
                 parts.append("Last attempt (equivalent, no PPA gain): " + diagnostic(raw_msg))
-                parts.append("Goal: Try a distinct equivalent architecture with lower area or depth.")
+                parts.append("Goal: Try a distinct equivalent architecture with lower full area (incl. FFs) or lower real delay_ps.")
             elif "verified" not in last and "accepted" not in last:
                 parts.append("Reference: " + diagnostic(raw_msg))
             else:

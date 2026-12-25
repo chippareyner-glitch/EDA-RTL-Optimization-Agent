@@ -71,10 +71,10 @@
 - [x] **T9.2**：公开 Case 1 的 Gemini 单次真实请求及混合闭环复测完成 `[DONE: Codex]`
 
 ### Phase 10: 论文驱动的后续优化 (E-Graph / Tech-Aware / 口径鲁棒) - 主导: Antigravity
-- [ ] **T10.1**：映射器在环 (mapper-in-the-loop) 扩展 ABC 配方组合与工艺感知回映射（ESyn / Emorphic 思路）余量实测 `[IN_PROGRESS: Antigravity]`
-- [ ] **T10.2**：课程 demo 口径双指标守卫 + 终稿单模块展平输出，消除层次化外壳导致的面积 0 / 深度 1 误读 `[IN_PROGRESS: Antigravity]`
-- [ ] **T10.3**：将胜出配方接入 Phase 4 并支持多轮组合直至不动点，公开集回归 `[IN_PROGRESS: Antigravity]`
-- [ ] **T10.4**：后续优化策略文档（ROVER / ESyn / Emorphic / EqMap / egglog / CIRCT 映射到本项目） `[IN_PROGRESS: Antigravity]`
+- [x] **T10.1**：映射器在环 (mapper-in-the-loop) 扩展 ABC 配方组合与工艺感知回映射（ESyn / Emorphic 思路）余量实测（已并入 Phase 14/15，7 组 X-safe 配方胜出） `[DONE: Antigravity]`
+- [x] **T10.2**：课程 demo 口径双指标守卫 + 终稿单模块展平输出（已并入 Phase 14/16，`WRAP_PARAM_SPECIALIZATION=0` 默认可逆；衔接 T23.1 / T23.2） `[DONE: Antigravity]`
+- [x] **T10.3**：将胜出配方接入 Phase 4 并支持多轮组合直至不动点，公开集回归（已并入 Phase 14/15/21；耗时优化衔接 T23.6） `[DONE: Antigravity]`
+- [ ] **T10.4**：后续优化策略文档（ROVER / ESyn / Emorphic / EqMap / egglog / CIRCT 映射到本项目；衔接 T23.8） `[TODO]`
 
 - [x] **T10.5**：评估下一步选题与最小对照实验 [DONE: Codex]
 - [x] **T10.6**：核对课程要求与自动规则发现论文、代码 [DONE: Codex]
@@ -105,3 +105,30 @@
 - [x] **T20.1（DeepSeek `arch_plan` 策略规划器，共 14 次调用 / `11,205` tokens）**：构建 [strategy_planner.py](file:///e:/EDAhomework/src/optimizer/strategy_planner.py)（含 `POST_RECIPE_HINTS` 与 Mock 单测通过）。盲测 `gcd_v5` R3 自主发明「22 `native` + 2 `sklansky` + `xsafe-deepsyn`」，**`1990.744/d=141 → 1859.872/d=124` (`-6.57%`, `d-17`)** 碾压固定 Phase 22；`gcd_v4` R2 达 **`1505.826/d=249` (`-11.52%`, `95.4s`)**；跨电路复用延迟剪枝（0 API）刷新 **`gcd_v4` `1414.056/d=250` (`-16.91%`)**、**`gcd_v5` `1823.962/d=130` (`-8.38%`)**；`case4` 补跑（5 次调用 / `4,146` tokens）在提示后切到 `xsafe-level-aig` 并独立提出 `alt_even`/`alt_odd`（配 `simple-bal` 得 `667.394/d=64`），未超 `649.306/d=60` `[DONE: Antigravity]` `[REVIEW: Codex]`
 - [x] **T16.2**：核对现状，复核 34 项测试、Phase 16 归档及 Phase 17 规则匹配，复现 3 个非默认位宽编译失败 [DONE: Codex]
 - [x] **T17.2**：确定基于真实 RTLIL 结构定向发现并复用优化策略的方向与验收标准 [DONE: Codex]
+
+### Phase 23 — Gemini 优化交接
+- [x] **T23.0** 整理 Linux 实测、问题复现和分阶段验收清单 `[DONE: Codex]`
+- [x] **T23.1** P0 修复 case2、3、7 参数覆盖并补等价与评分回归（`_emit_inline_generate_netlist` 单模块内联 `generate if`：`iv_def=0`/`iv_ovr=0`/`mods=1` 真实 Demo 面积与深度，且 Yosys `chparam` 非默认参数形式等价 3/3 `SUCCESS`） `[DONE: Antigravity]` `[REVIEW: Codex]`
+- [x] **T23.2** P0 区分内部排序与课程 Demo 最终判定（`demo_verdict()` + 报告 `Demo Verdict` 列，覆盖等面积/深度超限/验证失败/原稿回退） `[DONE: Antigravity]` `[REVIEW: Codex]`
+- [x] **T23.3** P0 复核工作区修改，完成 Linux `Yosys 0.33` `abc.rc` / `rule_discoverer` 修复、**44/44 全量单测**与 `output/phase23_local` 公开集回归（**8/8 WIN、8/8 Demo `ACCEPT`**，`4645.424 → 4173.274 µm² -10.16%`, `d: 179 → 144 -19.55%`, `382.94s`, `0` 段错误） `[DONE: Antigravity]` `[REVIEW: Codex]`
+- [x] **T23.4** P1 域外泛化与无 testbench 测试（11 个有激励变体 `10/11 WIN, 1 HOLD`；无 TB 实测 `addsubz_v3` `68.894/11 → 58.786/9 ACCEPT`、`popcount3_v1` `6.384/2 → 5.586/2 ACCEPT`；记录 `mac8_v1` 基准 RTL `always @(*) done = 1'b1;` 导致 Icarus 12 `done` 保持 `1'bx`） `[DONE: Antigravity]` `[REVIEW: Codex]`
+- [x] **T23.5** P1 hybrid 接入结构策略规划器并验证回退（`runner.py` + `--no-planner`，共享 `client` 预算与去重/签名/验证；Mock 测试覆盖合法/非法 JSON/重复计划/Yosys 超时/`ModelUnavailable` 全部保留最优已验证结果） `[DONE: Antigravity]` `[REVIEW: Codex]`
+- [x] **T23.6** P1 ABC 组合搜索与耗时优化（剖析 `case4` 174.84s 中 `deferred_polish` 占 89.78s；上限 `3→2` 并按 `ppa_cost` 排序后 `case4` 降至 **`145.71s (-16.7%)`**，总面积反降至 `4173.274 µm² (-10.16%)`） `[DONE: Antigravity]` `[REVIEW: Codex]`
+- [x] **T23.7** P1 更新 `README.md`、`docs/大作业设计报告.md`、`TASK_BOARD.md`、`HANDOFF_LOG.md`，并扫描已跟踪文件确认无硬编码密钥 `[DONE: Antigravity]` `[REVIEW: Codex]`
+- [x] **T23.8** P2 在线 `hybrid` + `planner` + 增量规则发现实测（`deepseek-flash`, `reasoning_effort=none`, 合计 **`48,822` tokens**：`10` 冒烟 + `44,439` `phase23_hybrid` + `4,373` `rule_discoverer`）。`phase23_hybrid` 刷新 Linux 最优 **`4645.424 → 4045.328 µm² (-12.92%, 均值 -7.52%) / 8/8 Demo ACCEPT`**（`case4` `planner:slack_sklansky_tail` 仅 `739` tokens 达 `653.296/d=68`, `-19.02%`；`case2` `87.780/d=11`；`case8` `414.162/d=12`）；`rule_discoverer` 增量发现 4 条正收益新规则（`mul7 -45.45%/d-1`、`mul9 -21.93%`、`mul10 -21.93%`、`mul5 -21.53%`）并拦截 3 条错误提案。因 `benchmark_hits=[]`，未盲跑 D 组消融以节省 Token；`T10.4` 论文映射文档仍可选 `[DONE: Antigravity]` `[REVIEW: Codex]`
+
+### Phase 24 — TA 新验收口径：完整面积（含 FF）+ ABC `stime` 真实延时（`ps`）
+- [x] **T24.0** 升级统计口径（`synth.ys` + `synth_evaluator.py` + `state.py` + `runner.py` + `report_writer.py`），**45/45 单测通过（82.153s）**并重跑 `output/phase24_sta_local`（**6/8 STA & Demo 双 ACCEPT、0 退化**，总面积 **`-8.34%`**、总真实延时 **`7238.24 → 6901.28 ps (-4.66%, 均值 -9.70%)`**，`case3`/`case4` 安全回退待 T24.1 突破） `[DONE: Antigravity]` `[REVIEW: Codex]`
+- [x] **T24.1** 针对 `delay_ps` 退化新增 2 组通用延时平衡 X-safe 配方（`xsafe-gates-bal`、`xsafe-aig-rw-rf-bal`），并将 `sklansky-arith` 纳入 `deferred_polish`（补 `xsafe-simple-bal`、`xsafe-aig-rw-rf-bal`）；**45/45 单测通过（82.574s）**，`output/phase24_sta_local_v2`（0 API）达成 **`8/8 STA ACCEPT`、`8/8 Demo ACCEPT`、`0` 退化**：总面积 **`4645.424 → 4243.498 µm² (-8.65%, 均值 -4.69%)`**、总真实延时 **`7238.24 → 6672.91 ps (-7.81%, 均值 -11.69%)`**、总深度 `179 → 143`（`case3`: `-2.92% / -10.61%`, `case4`: `-0.13% / -2.97%, d: 82→52`, `case6`: `-9.16% / -31.90%`, `case7`: `-14.61% / -20.27%`） `[DONE: Antigravity]` `[REVIEW: Codex]`
+- [x] **T24.2** 在 `expert_optimizer.py` / `reflector.py` / `strategy_planner.py` / `runner.py` 注入 `delay_ps` 与 ABC `stime -p` 关键路径摘要，并完成 `output/phase24_sta_hybrid` 实测（`16` 次 / **`36,242` tokens** / `526.71s`，**6/8 STA & Demo 双 ACCEPT、0 退化**，总面积 **`-8.34%`**、总真实延时 **`-4.66%` / 均值 `-9.70%`**；持平 `phase24_sta_local`，模型在 `case5` 做到 `364.79ps`（但面积 `+1.9%`），`case6/8` 产出可行解未超局部最优） `[DONE: Antigravity]` `[REVIEW: Codex]`
+- [ ] **T24.3** 已确认**无 SDC 约束**（与当前无 SDC 的 `abc -liberty ... stime -p` + `WireLoad="none"` 口径一致）；待与助教最终确认具体延时命令（ABC `stime` vs 新版 Yosys `sta` / OpenSTA） `[TODO]`
+
+### Phase 25 — 有界扇出前缀树（Brent-Kung / Kogge-Stone）+ 嵌套 X-mask + 延迟精炼剪枝（0 API）
+- [x] **T25.1** 在 [rtlil_arith.py](src/optimizer/rtlil_arith.py) 为 `PrefixBuilder` 与 `apply_sklansky_arithmetic` 新增有界扇出 `brent-kung-arith` / `kogge-stone-arith` 拓扑，升级 `pmux_valid` 支持嵌套 1-bit X-mask `$mux`/`$pmux` 树（修复 `case2` 漏匹配），在 [local_rules.py](src/optimizer/local_rules.py) 注册并默认 `rounds=19`；补充 4 态形式等价测试 `test_brent_kung_and_nested_xmask_prefix_equivalence` `[DONE: Antigravity]`
+- [x] **T25.2** 修复 [verilog_helper.py](src/utils/verilog_helper.py) 转义标识符（如 `\_277_$func$input.v:326$2.b`）干扰非 ANSI 端口解析的问题（解锁 `case6` 剩余 7 组 Phase 4 配方，且验证金字塔精确拦截其中 `EMPTY` 四态 `x` 不匹配的 `xsafe-level-aig` / `xsafe-gates-bal`）；补充回归断言 `[DONE: Antigravity]`
+- [x] **T25.3** 在 [runner.py](src/workflow/runner.py) 统一 `ElitePool`/`post_polish` 的 `delay_ps` 时序守卫，将 `deferred_polish` 拆为快速平衡层（Top-2 种子 × 3 配方）与重型 `&deepsyn` 层（双降 ≥10% 时跳过），**46/46 单测通过（83.434s）**。`output/phase25_sta_local_v2`（0 API）刷新最优：**`8/8 STA ACCEPT`、`8/8 Demo ACCEPT`、`100% EQUIV`、`0` 退化**：总面积 **`4645.424 → 4200.140 µm² (-9.59%, 均值 -5.41%)`**、总真实延时 **`7238.24 → 6515.44 ps (-9.99%, 均值 -14.72%)`**、总深度 `179 → 140`、`556.63s`（较 v1 `627.08s` 降 `11.2%`）；`case2/3/7` 参数覆盖编译与 `chparam` 形式等价 3/3 通过 `[DONE: Antigravity]`
+- [x] **T25.4** 完成 5 组未见 OOD 变体新口径复测（`output/phase25_sta_ood`，0 API）：**5/5 STA & Demo 双 `ACCEPT`**（`addsubz_v3`: `-16.60% / -24.01%`, `mult8_e2`: `-17.68% / -12.80%`, `popcount3_v1`: `-8.33% / -12.62%`, `gcd_v4`: `-13.86% / -1.54%`, `gcd_v5`: `-2.28% / -1.08%`） `[DONE: Antigravity]`
+
+详见 [Phase 24 要求同步](COLLABORATION.md#phase-24)。
+
+复现命令及验收要点见 [Gemini 优化交接](COLLABORATION.md#phase-23)。

@@ -451,6 +451,8 @@ RTLIL_ARITH_RULES = [
     "cmp-sub-late-sklansky",
     "sklansky-arith",
     "sklansky-level-opt",
+    "brent-kung-arith",
+    "kogge-stone-arith",
 ]
 
 RTLIL_SYNTH_RULES = [
@@ -461,6 +463,8 @@ RTLIL_SYNTH_RULES = [
     "xsafe-dc2-bal-rw",
     "xsafe-simple-bal",
     "xsafe-deep-simp",
+    "xsafe-gates-bal",
+    "xsafe-aig-rw-rf-bal",
 ]
 
 

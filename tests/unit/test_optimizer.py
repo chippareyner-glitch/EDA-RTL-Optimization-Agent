@@ -30,6 +30,17 @@ class InterfaceTests(unittest.TestCase):
         for altered in (ansi.replace("2:0", "0:2"), ansi.replace("signed", "unsigned"),
                         ansi.replace("a,b", "b,a"), ansi.replace("output", "input")):
             self.assertNotEqual(signature, interface(altered, "x").signature())
+        # Escaped Yosys identifiers containing `input`/`output` substrings must not confuse non-ANSI parsing.
+        escaped = (
+            "module x(a,b,z);\n"
+            "  wire [3:0] \\_277_$func$input.v:326$2.b ;\n"
+            "  input signed [2:0] a,b;\n"
+            "  output z;\n"
+            "  assign \\_277_$func$input.v:326$2.b  = 4'hx;\n"
+            "  assign z = a[0] & b[0];\n"
+            "endmodule\n"
+        )
+        self.assertEqual(signature, interface(escaped, "x").signature())
 
     def test_parameter_default_and_order(self):
         s = "module f #(parameter W = (4+4), K = 2)(input [W-1:0] a, output z); endmodule"
@@ -584,7 +595,8 @@ endmodule
 
         source = "module f(input a, b, output z); assign z = a & b; endmodule\n"
         cmp_cand = "module f(input a, b, output z); wire t = a & b; assign z = t; endmodule\n"
-        polished = "module f(input a, b, output z); assign z = ~(~a | ~b); endmodule\n"
+        fast_polished = "module f(input a, b, output z); wire u = ~a | ~b; assign z = ~u; endmodule\n"
+        deep_polished = "module f(input a, b, output z); assign z = ~(~a | ~b); endmodule\n"
         with tempfile.TemporaryDirectory(dir=OUTPUT_DIR) as tmp:
             root = Path(tmp)
             rtl = root / "f.v"
@@ -592,18 +604,252 @@ endmodule
             with patch("src.workflow.runner.SOURCE_RULES", []), \
                  patch("src.workflow.runner.RTLIL_ARITH_RULES", ["cmp-sub-alt-odd"]), \
                  patch("src.workflow.runner.RTLIL_SYNTH_RULES", []), \
-                 patch("src.workflow.runner.generate_rtlil_candidate", side_effect=[cmp_cand, polished, polished]), \
+                 patch("src.workflow.runner.generate_rtlil_candidate", side_effect=[
+                     cmp_cand, fast_polished, fast_polished, fast_polished, deep_polished, deep_polished,
+                 ]), \
                  patch("src.workflow.runner.FormalChecker.verify", return_value=(True, "proved")), \
                  patch("src.workflow.runner.SynthEvaluator.evaluate", side_effect=[
                      Metrics(100., 10),  # baseline
                      Metrics(108., 8),   # cmp-sub-alt-odd: raw area > base, depth < base -> deferred!
-                     Metrics(88., 9),    # deferred-polish:xsafe-deepsyn wins!
+                     Metrics(94., 9),    # deferred-polish:xsafe-simple-bal improves first
+                     Metrics(88., 9),    # deferred-polish:xsafe-deepsyn wins further!
                  ]):
                 res, _ = run_case(rtl, root / "out", backend="local", rounds=5)
             self.assertEqual({"area": 88., "depth": 9}, res["final"])
             self.assertEqual("verified_candidate", res["selection"])
+            self.assertTrue(any(r["accepted"] and r["source"] == "deferred-polish:xsafe-simple-bal"
+                                for r in res["deferred_polish"]))
             self.assertTrue(any(r["accepted"] and r["source"] == "deferred-polish:xsafe-deepsyn"
                                 for r in res["deferred_polish"]))
+
+    def test_rule_discoverer_preserves_existing_db_unless_fresh(self):
+        from src.config import OUTPUT_DIR
+        from src.optimizer.rule_discoverer import run_discovery
+        from src.optimizer.rule_verifier import RuleStore
+
+        rule1 = (
+            '[{"name":"mul9_add_shift","lhs":{"op":"mul","args":[{"var":"A"},{"const":9}]},'
+            '"rhs":{"op":"add","args":[{"op":"shl","args":[{"var":"A"},{"const":3}]},{"var":"A"}]},'
+            '"signed_modes":[false],"conditions":"test"}]'
+        )
+        rule2 = (
+            '[{"name":"mul7_sub_shift","lhs":{"op":"mul","args":[{"var":"A"},{"const":7}]},'
+            '"rhs":{"op":"sub","args":[{"op":"shl","args":[{"var":"A"},{"const":3}]},{"var":"A"}]},'
+            '"signed_modes":[false],"conditions":"test"}]'
+        )
+        fake_ppa = {"width": 8, "area_before": 30.0, "area_after": 20.0, "depth_before": 6,
+                    "depth_after": 5, "area_delta_pct": -33.33, "depth_delta": -1, "ppa_gain": True}
+        with tempfile.TemporaryDirectory(dir=OUTPUT_DIR) as tmp:
+            out = Path(tmp)
+            mock_client = MagicMock()
+            mock_client.active_model = "mock"
+            mock_client.attempts = 1
+            mock_client.prompt_tokens = 10
+            mock_client.completion_tokens = 10
+            mock_client.generate.side_effect = [rule1, rule1, rule2, rule1]
+            with patch("src.optimizer.rule_discoverer.DeepSeekClient", return_value=mock_client), \
+                 patch("src.optimizer.rule_discoverer.verify_rule_formal", return_value=("verified", "", [])), \
+                 patch("src.optimizer.rule_discoverer.screen_rule_ppa", return_value=fake_ppa), \
+                 patch("src.optimizer.rule_discoverer._scan_real_benchmarks", return_value=[]):
+                run_discovery(rounds=1, count_per_round=1, out_dir=out)
+                # Second incremental run replays rule1 (deduped) and adds rule2; rule1 must survive!
+                rep2 = run_discovery(rounds=1, count_per_round=1, out_dir=out)
+                self.assertEqual(1, rep2["round_logs"][0]["parse_errors"])
+                names = {r.name for r in RuleStore(out / "llm_rules.sqlite3").load_verified_rules(require_ppa_gain=True)}
+                self.assertEqual({"mul9_add_shift"}, names)
+                run_discovery(rounds=1, count_per_round=1, out_dir=out)
+                names_after = {r.name for r in RuleStore(out / "llm_rules.sqlite3").load_verified_rules(require_ppa_gain=True)}
+                self.assertEqual({"mul9_add_shift", "mul7_sub_shift"}, names_after)
+                # --fresh wipes prior DB
+                run_discovery(rounds=1, count_per_round=1, out_dir=out, fresh=True)
+                names_fresh = {r.name for r in RuleStore(out / "llm_rules.sqlite3").load_verified_rules(require_ppa_gain=True)}
+                self.assertEqual({"mul9_add_shift"}, names_fresh)
+
+    def test_demo_verdict_separates_internal_ranking_and_fallbacks(self):
+        from src.utils.report_writer import format_benchmark_markdown
+        from src.workflow.state import demo_verdict
+
+        base = {"area": 100.0, "depth": 10}
+        self.assertEqual(
+            {"accepted": True, "status": "ACCEPT", "reasons": []},
+            demo_verdict(base, {"area": 95.0, "depth": 10}, equivalent=True, is_fallback=False),
+        )
+        # Equal area with lower depth wins internally, but Demo requires strict area reduction.
+        eq_area = demo_verdict(base, {"area": 100.0, "depth": 8}, equivalent=True, is_fallback=False)
+        self.assertFalse(eq_area["accepted"])
+        self.assertEqual(["area_not_reduced"], eq_area["reasons"])
+
+        over_depth = demo_verdict(base, {"area": 80.0, "depth": 11}, equivalent=True, is_fallback=False)
+        self.assertFalse(over_depth["accepted"])
+        self.assertEqual(["depth_exceeded"], over_depth["reasons"])
+
+        bad_equiv = demo_verdict(base, {"area": 80.0, "depth": 9}, equivalent=False, is_fallback=False)
+        self.assertFalse(bad_equiv["accepted"])
+        self.assertEqual(["equiv_failed"], bad_equiv["reasons"])
+
+        fb = demo_verdict(base, base, equivalent=True, is_fallback=True)
+        self.assertEqual({"accepted": False, "status": "FALLBACK", "reasons": ["baseline_fallback"]}, fb)
+
+        md = format_benchmark_markdown([
+            {"case": "c1", "top": "m1", "baseline": base, "final": {"area": 90.0, "depth": 10},
+             "selection": "verified_candidate", "runtime_s": 1.0},
+            {"case": "c2", "top": "m2", "baseline": base, "final": base,
+             "selection": "baseline_fallback", "runtime_s": 1.0},
+            {"case": "c3", "top": "m3", "baseline": base, "final": {"area": 100.0, "depth": 8},
+             "selection": "verified_candidate", "runtime_s": 1.0},
+        ])
+        self.assertIn("Demo Verdict", md)
+        self.assertIn("1/3 ACCEPT", md)
+        self.assertIn("2/3 Improved", md)
+        self.assertIn("FALLBACK (baseline_fallback)", md)
+        self.assertIn("REJECT (area_not_reduced)", md)
+
+    def test_sta_delay_ps_guardrail_and_report_columns(self):
+        from src.utils.report_writer import format_benchmark_markdown
+        from src.workflow.state import improves, ppa_cost, sta_verdict
+
+        base = {"area": 100.0, "depth": 10, "delay_ps": 500.0}
+        # Depth improved (10 -> 8) and area dropped, but real Liberty delay worsened (500 -> 550 ps) -> rejected!
+        slower = {"area": 85.0, "depth": 8, "delay_ps": 550.0}
+        self.assertFalse(improves(slower, base, base))
+        sv_bad = sta_verdict(base, slower, equivalent=True, is_fallback=False)
+        self.assertFalse(sv_bad["accepted"])
+        self.assertEqual(["delay_exceeded"], sv_bad["reasons"])
+
+        faster = {"area": 92.0, "depth": 10, "delay_ps": 460.0}
+        self.assertTrue(improves(faster, base, base))
+        self.assertLess(ppa_cost(faster, base), ppa_cost(base, base))
+        self.assertEqual({"accepted": True, "status": "ACCEPT", "reasons": []}, sta_verdict(base, faster))
+
+        # Explicit `--max-depth` still honors gate-count depth constraint.
+        self.assertTrue(improves(slower, base, base, max_depth=10))
+
+        md = format_benchmark_markdown([
+            {"case": "c1", "top": "m1", "baseline": base, "final": faster,
+             "selection": "verified_candidate", "runtime_s": 1.0},
+            {"case": "c2", "top": "m2", "baseline": base, "final": slower,
+             "selection": "verified_candidate", "runtime_s": 1.0},
+        ])
+        self.assertIn("Base Delay (ps)", md)
+        self.assertIn("STA Verdict", md)
+        self.assertIn("1/2 ACCEPT", md)
+        self.assertIn("REJECT (delay_exceeded)", md)
+
+    def test_brent_kung_and_nested_xmask_prefix_equivalence(self):
+        from src.config import OUTPUT_DIR
+        from src.optimizer.rtlil_arith import generate_rtlil_candidate
+        from src.tools.formal_checker import FormalChecker
+
+        src = """module nx_inc(input [11:0] a, input [1:0] mode, input sel, output [11:0] y);
+  reg inc_inner, inc;
+  always @(*) begin
+    case (mode)
+      2'b00: inc_inner = 1'b0;
+      2'b01: inc_inner = sel;
+      2'b10: inc_inner = 1'b1;
+      default: inc_inner = 1'bx;
+    endcase
+  end
+  always @(*) begin
+    case ({sel, mode[1]})
+      2'b00: inc = 1'b0;
+      2'b10: inc = inc_inner;
+      default: inc = 1'bx;
+    endcase
+  end
+  assign y = a + inc;
+endmodule
+"""
+        with tempfile.TemporaryDirectory(dir=OUTPUT_DIR) as tmp:
+            root = Path(tmp)
+            gold = root / "nx_inc.v"
+            gold.write_text(src, encoding="utf-8")
+            for mode in ("brent-kung-arith", "kogge-stone-arith"):
+                cand_src = generate_rtlil_candidate(src, src, "nx_inc", mode, root / f"gen_{mode}")
+                cand = root / f"{mode}.v"
+                cand.write_text(cand_src, encoding="utf-8")
+                ok, msg = FormalChecker(timeout=20).verify(gold, cand, "nx_inc", root / f"fm_{mode}")
+                self.assertTrue(ok, f"{mode}: {msg}")
+
+    def test_hybrid_planner_integration_and_fallbacks(self):
+        from src.config import OUTPUT_DIR
+        from src.optimizer.llm_client import ModelUnavailable
+        from src.tools.synth_evaluator import Metrics
+        from src.workflow.runner import run_case
+
+        rtl_src = """module cs_h(input [5:0] a, b, c, output [5:0] y);
+  wire [5:0] s1 = (a >= b) ? (a - b) : a;
+  assign y = (s1 > c) ? (s1 - c) : s1;
+endmodule
+"""
+        good_plan = '{"name":"mix_p","rationale":"alt","per_stage":["native","sklansky"],"default_arch":"native","post_recipe":"none"}'
+        bad_plan = 'not valid json at all'
+
+        # Case A: invalid plan, duplicate plan, timeout error, and budget exhaustion all preserve best verified result.
+        with tempfile.TemporaryDirectory(dir=OUTPUT_DIR) as tmp:
+            root = Path(tmp)
+            rtl = root / "cs_h.v"
+            rtl.write_text(rtl_src, encoding="utf-8")
+
+            def _make_client(replies):
+                c = MagicMock()
+                c.active_model = "mock"
+                c.attempts = 0
+                c.prompt_tokens = 0
+                c.completion_tokens = 0
+                c.usage_unknown = False
+                c.config.model = "mock"
+                c.generate.side_effect = replies
+                return c
+
+            with patch("src.workflow.runner.SOURCE_RULES", []), \
+                 patch("src.workflow.runner.RTLIL_ARITH_RULES", []), \
+                 patch("src.workflow.runner.RTLIL_SYNTH_RULES", []), \
+                 patch("src.workflow.runner.DeepSeekClient", return_value=_make_client([
+                     bad_plan, good_plan,
+                     f"```verilog\n{rtl_src}\n```",
+                     f"```verilog\n{rtl_src}\n```",
+                 ])), \
+                 patch("src.workflow.runner.FormalChecker.verify", return_value=(True, "proved")), \
+                 patch("src.workflow.runner.SynthEvaluator.evaluate", side_effect=[
+                     Metrics(100., 10),  # baseline
+                     Metrics(85., 9),    # planner good_plan wins
+                 ]):
+                res, _ = run_case(rtl, root / "out_a", backend="hybrid", rounds=0, model_rounds=3)
+            self.assertEqual({"area": 85., "depth": 9}, res["final"])
+            self.assertEqual(2, res["planner_rounds"])
+            self.assertTrue(any(r["source"] == "planner:mix_p" and r["accepted"] for r in res["rounds"]))
+
+            # Duplicate plan + ModelUnavailable after a verified result preserves the incumbent safely.
+            with patch("src.workflow.runner.SOURCE_RULES", []), \
+                 patch("src.workflow.runner.RTLIL_ARITH_RULES", []), \
+                 patch("src.workflow.runner.RTLIL_SYNTH_RULES", []), \
+                 patch("src.workflow.runner.DeepSeekClient", return_value=_make_client([
+                     good_plan,
+                     good_plan,
+                     ModelUnavailable("Token budget exceeded"),
+                 ])), \
+                 patch("src.workflow.runner.FormalChecker.verify", return_value=(True, "proved")), \
+                 patch("src.workflow.runner.SynthEvaluator.evaluate", side_effect=[
+                     Metrics(100., 10),
+                     Metrics(88., 9),
+                 ]):
+                res_b, _ = run_case(rtl, root / "out_b", backend="hybrid", rounds=0, model_rounds=3)
+            self.assertEqual({"area": 88., "depth": 9}, res_b["final"])
+            self.assertEqual("verified_candidate", res_b["selection"])
+            self.assertIn("Token budget exceeded", res_b["model_status"])
+            self.assertTrue(any("Duplicate strategy plan" in r.get("message", "") for r in res_b["rounds"]))
+
+            # Yosys timeout during planner execution falls back gracefully to baseline.
+            with patch("src.workflow.runner.SOURCE_RULES", []), \
+                 patch("src.workflow.runner.RTLIL_ARITH_RULES", []), \
+                 patch("src.workflow.runner.RTLIL_SYNTH_RULES", []), \
+                 patch("src.workflow.runner.DeepSeekClient", return_value=_make_client([good_plan])), \
+                 patch("src.optimizer.strategy_executor.execute_cmp_sub_plan", side_effect=RuntimeError("timed out")), \
+                 patch("src.workflow.runner.SynthEvaluator.evaluate", return_value=Metrics(100., 10)):
+                res_c, _ = run_case(rtl, root / "out_c", backend="hybrid", rounds=0, model_rounds=1)
+            self.assertEqual("baseline_fallback", res_c["selection"])
+            self.assertEqual("FALLBACK", res_c["demo_verdict"]["status"])
 
 
 

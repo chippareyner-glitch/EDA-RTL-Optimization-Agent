@@ -25,6 +25,8 @@ def main():
                         help="SQLite file for optional cross-design optimization experience")
     parser.add_argument("--no-polish", action="store_true",
                         help="Disable post-model Phase 4 X-safe gate-level refinement")
+    parser.add_argument("--no-planner", action="store_true",
+                        help="Disable compact JSON structure strategy planner in hybrid mode")
     parser.add_argument("--max-depth", type=int)
     parser.add_argument("--token-limit", type=int, default=64000, help="Per-case model token budget")
     parser.add_argument(
@@ -36,7 +38,7 @@ def main():
     )
     parser.add_argument("--out", type=Path, default=OUTPUT_DIR / "agent")
     args = parser.parse_args()
-    rounds = args.rounds if args.rounds is not None else (5 if args.backend == "deepseek" else 15)
+    rounds = args.rounds if args.rounds is not None else (5 if args.backend == "deepseek" else 19)
     if (rounds < 0 or args.model_rounds < 0 or args.token_limit <= 0
             or (args.max_depth is not None and args.max_depth < 0)):
         parser.error("Invalid iteration count, token budget or depth limit")
@@ -68,6 +70,7 @@ def main():
                 model_rounds=args.model_rounds,
                 experience_path=args.experience,
                 polish_after_model=not args.no_polish,
+                use_planner=not args.no_planner,
             )
             row = {
                 k: result[k]
@@ -76,6 +79,8 @@ def main():
                     "baseline",
                     "final",
                     "selection",
+                    "sta_verdict",
+                    "demo_verdict",
                     "runtime_s",
                     "prompt_tokens",
                     "completion_tokens",

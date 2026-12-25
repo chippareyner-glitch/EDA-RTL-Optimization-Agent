@@ -21,7 +21,7 @@ def main():
     parser.add_argument("--out", type=Path, default=OUTPUT_DIR / "rtlscout_benchmark")
     args = parser.parse_args()
 
-    rounds = args.rounds if args.rounds is not None else (5 if args.backend == "deepseek" else 15)
+    rounds = args.rounds if args.rounds is not None else (5 if args.backend == "deepseek" else 19)
     case_root = WORKSPACE_ROOT / "opti_demo_repo" / "opti_demo-main" / "case"
     args.out.mkdir(parents=True, exist_ok=True)
 
@@ -37,6 +37,8 @@ def main():
             "baseline": result["baseline"],
             "final": result["final"],
             "selection": result["selection"],
+            "sta_verdict": result.get("sta_verdict"),
+            "demo_verdict": result.get("demo_verdict"),
             "runtime_s": result["runtime_s"],
             "prompt_tokens": result["prompt_tokens"],
             "completion_tokens": result["completion_tokens"],

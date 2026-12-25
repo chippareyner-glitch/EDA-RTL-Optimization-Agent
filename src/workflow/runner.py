@@ -32,7 +32,7 @@ from src.utils.verilog_helper import (
     top_name,
     uncomment,
 )
-from src.workflow.state import ElitePool, RunState, improves
+from src.workflow.state import ElitePool, RunState, demo_verdict, improves, ppa_cost, sta_verdict
 
 
 OBJECTIVE_CYCLE = ("area_and_delay", "area", "delay")
@@ -56,13 +56,17 @@ def _extract_elab_module(wrapped_code, top):
         return re.sub(rf"(\bmodule\s+){re.escape(mapped_name)}\b", rf"\g<1>{top}", match.group(), count=1) + "\n"
     single = re.search(rf"\bmodule\s+{re.escape(top)}\b.*?\bendmodule\b", wrapped_code, re.S)
     if single and "eda_gold_" not in single.group() and "eda_opt_" not in single.group():
+        # Inline `generate if` wraps `<top>__generic` in the same file; keep it so downstream
+        # Yosys passes can resolve the dead `else` branch cleanly without missing-module warnings.
+        if "__eda_opt" in single.group() and "__eda_gold" in single.group():
+            return wrapped_code
         return single.group() + "\n"
     return None
 
 
 def run_case(rtl, out, *, top=None, tb=None, backend="local", rounds=10,
              max_depth=None, token_limit=64000, candidates=(), model_rounds=2,
-             experience_path=None, polish_after_model=False):
+             experience_path=None, polish_after_model=False, use_planner=True):
     start = perf_counter()
     rtl = Path(rtl).resolve()
     source = rtl.read_text(encoding="utf-8-sig")
@@ -130,6 +134,11 @@ def run_case(rtl, out, *, top=None, tb=None, backend="local", rounds=10,
         "anti_hints": {},
         "repeat_streak": 0,
         "formal_timeouts": 0,
+        "planner_stages": None,
+        "planner_calls": 0,
+        "planner_sigs": set(),
+        "planner_history": [],
+        "planner_done": False,
         "model_polish_pool": [],
         "deferred_arith_seeds": [],
         "phase4_seeded_digests": set(),
@@ -191,9 +200,17 @@ def run_case(rtl, out, *, top=None, tb=None, backend="local", rounds=10,
                 if attempt == max_tries - 1:
                     raise
 
+    def _fmt_m(m):
+        if m.get("delay_ps") is not None:
+            return f"Area={m['area']}, delay={m['delay_ps']:.2f}ps, depth={m['depth']}"
+        return f"Area={m['area']}, depth={m['depth']}"
+
     def measure(path, folder):
         m = synth.evaluate(path, top, folder)
-        return {"area": m.area, "depth": m.depth}, _read_critical_path(folder)
+        data = {"area": m.area, "depth": m.depth}
+        if m.delay_ps is not None:
+            data["delay_ps"] = m.delay_ps
+        return data, _read_critical_path(folder)
 
     def baseline(state):
         m, cp = measure(gold, run_dir / "baseline_synth")
@@ -286,6 +303,92 @@ def run_case(rtl, out, *, top=None, tb=None, backend="local", rounds=10,
 
             if picked[0] is None and (backend == "deepseek" or
                     (backend == "hybrid" and optimizer and ctx["llm_calls"] < model_rounds)):
+                # T23.5: in hybrid mode, spend up to 1-2 rounds on compact JSON `arch_plan`
+                # when the RTLIL structure analyzer detects a multi-stage `cmp_sub_chain`.
+                planner_budget = 1 if model_rounds <= 2 else 2
+                if (
+                    backend == "hybrid"
+                    and use_planner
+                    and not ctx["planner_done"]
+                    and ctx["planner_calls"] < planner_budget
+                ):
+                    from src.optimizer.rtlil_arith import _KEEP_UNDEFINED, _elaborate
+                    from src.optimizer.strategy_executor import _has_explicit_xz, _pick_arch, execute_cmp_sub_plan
+                    from src.optimizer.strategy_planner import (
+                        _plan_signature,
+                        build_planning_prompt,
+                        parse_strategy_plan,
+                    )
+                    from src.optimizer.structure_analyzer import find_cmp_sub_stages
+
+                    if ctx["planner_stages"] is None:
+                        try:
+                            elab_dir = folder / "planner_elab"
+                            elab_dir.mkdir(parents=True, exist_ok=True)
+                            (elab_dir / "input.v").write_text(source, encoding="utf-8")
+                            p_doc = _elaborate(
+                                source, top, _KEEP_UNDEFINED, elab_dir, elaboration_cache
+                            )
+                            ctx["planner_stages"] = find_cmp_sub_stages(p_doc, top)
+                        except (OSError, RuntimeError, ValueError):
+                            ctx["planner_stages"] = []
+                    stages = ctx["planner_stages"]
+                    if len(stages) < 2:
+                        ctx["planner_done"] = True
+                    else:
+                        ctx["llm_calls"] += 1
+                        ctx["planner_calls"] += 1
+                        label = "planner"
+                        model_status = "planner_attempted"
+                        opt_pass = "opt_expr -keepdc" if _has_explicit_xz(source) else "opt -full"
+                        prompt = build_planning_prompt(
+                            top, stages, state["baseline"], ctx["planner_history"],
+                            best={**state["best"], "cost": ppa_cost(state["best"], state["baseline"])},
+                            round_idx=ctx["planner_calls"], max_rounds=planner_budget,
+                        )
+                        try:
+                            raw_plan = client.generate(prompt)
+                            plan, post, rationale = parse_strategy_plan(raw_plan, len(stages))
+                            sig = _plan_signature(stages, plan, post)
+                            label = f"planner:{plan['name']}"
+                            if sig in ctx["planner_sigs"]:
+                                ctx["planner_history"].append({
+                                    "round": ctx["planner_calls"],
+                                    "summary": f"{plan['name']} post={post}: DUPLICATE (skipped)",
+                                })
+                                raise ValueError(f"Duplicate strategy plan ({plan['name']}, post={post})")
+                            ctx["planner_sigs"].add(sig)
+                            if all(_pick_arch(s, plan) == "keep" for s in stages):
+                                code = source
+                            else:
+                                code, _, _ = execute_cmp_sub_plan(
+                                    source, source, top, plan, folder / "planner_p2",
+                                    elaboration_cache=elaboration_cache, min_stages=2, opt_pass=opt_pass,
+                                )
+                            if post != "none":
+                                code = generate_rtlil_candidate(
+                                    code, source, top, post, folder / "planner_p4",
+                                    elaboration_cache=elaboration_cache,
+                                )
+                            ctx["planner_history"].append({
+                                "round": ctx["planner_calls"],
+                                "summary": f"{plan['name']} post={post}: executed ({rationale[:60]})",
+                            })
+                            model_status = "candidate_generated"
+                            picked = (label, code, None)
+                        except ModelUnavailable as exc:
+                            model_status = diagnostic(exc)
+                            ctx["planner_done"] = True
+                            raise
+                        except (OSError, RuntimeError, ValueError, json.JSONDecodeError) as exc:
+                            ctx["planner_history"].append({
+                                "round": ctx["planner_calls"],
+                                "summary": f"planner_error: {diagnostic(exc)[:100]}",
+                            })
+                            raise
+
+            if picked[0] is None and (backend == "deepseek" or
+                    (backend == "hybrid" and optimizer and ctx["llm_calls"] < model_rounds)):
                 obj = OBJECTIVE_CYCLE[ctx["llm_calls"] % len(OBJECTIVE_CYCLE)]
                 ctx["llm_calls"] += 1
                 label = "deepseek" if backend == "deepseek" else f"llm-{obj}"
@@ -308,7 +411,7 @@ def run_case(rtl, out, *, top=None, tb=None, backend="local", rounds=10,
                     except (OSError, sqlite3.Error) as exc:
                         experience_error = diagnostic(exc)
                 history = state["history"] or [{
-                    "message": f"Baseline area={state['baseline']['area']}, depth={state['baseline']['depth']}"
+                    "message": f"Baseline {_fmt_m(state['baseline'])}"
                 }]
                 code = _generate_llm_checked(
                     seed[0], history, ctx["llm_failed"], seed[2], obj,
@@ -407,7 +510,7 @@ def run_case(rtl, out, *, top=None, tb=None, backend="local", rounds=10,
                     "verified": False,
                     "prescreen_metrics": metrics,
                     "prescreen_cp": cp or {},
-                    "message": f"Area={metrics['area']}, depth={metrics['depth']}; skipped SEC (does not beat incumbent)",
+                    "message": f"{_fmt_m(metrics)}; skipped SEC (does not beat incumbent)",
                 }
             passed, message = _run_sec(path)
             return {
@@ -462,16 +565,21 @@ def run_case(rtl, out, *, top=None, tb=None, backend="local", rounds=10,
                 if cp:
                     entry["critical_path"] = cp
                 entry["accepted"] = improves(metrics, state["best"], state["baseline"], max_depth)
-                entry["message"] = f"Area={metrics['area']}, depth={metrics['depth']}; " + (
+                entry["message"] = f"{_fmt_m(metrics)}; " + (
                     "new best"
                     if entry["accepted"]
-                    else "did not improve the incumbent under the depth constraint"
+                    else "did not improve the incumbent under the timing/area constraints"
                 )
                 raw_src = state.get("candidate_raw_source") or ""
                 limit = state["baseline"]["depth"] if max_depth is None else max_depth
 
                 # Record feasible verified designs into ElitePool
-                if metrics["depth"] <= limit and (
+                seed_timing_ok = (
+                    metrics["depth"] <= limit
+                    if (max_depth is not None or state["baseline"].get("delay_ps") is None or metrics.get("delay_ps") is None)
+                    else float(metrics["delay_ps"]) <= float(state["baseline"]["delay_ps"]) + 1e-6
+                )
+                if seed_timing_ok and (
                     max_depth is not None or metrics["area"] <= state["baseline"]["area"] + 1e-9
                 ):
                     seed_code = raw_src or Path(candidate_path).read_text(encoding="utf-8")
@@ -489,7 +597,12 @@ def run_case(rtl, out, *, top=None, tb=None, backend="local", rounds=10,
                         })
 
                 # Composable Phase 1 chaining: advance `working_source` if source rewrite is non-worsening
-                if raw_src and metrics["depth"] <= limit and metrics["area"] <= ctx["working_metrics"]["area"] + 1e-9:
+                timing_ok = (
+                    metrics["depth"] <= limit
+                    if (max_depth is not None or state["baseline"].get("delay_ps") is None or metrics.get("delay_ps") is None)
+                    else float(metrics["delay_ps"]) <= float(state["baseline"]["delay_ps"]) + 1e-6
+                )
+                if raw_src and timing_ok and metrics["area"] <= ctx["working_metrics"]["area"] + 1e-9:
                     ctx["working_source"] = raw_src
                     ctx["working_elab"] = raw_src
                     ctx["working_metrics"] = dict(metrics)
@@ -510,17 +623,27 @@ def run_case(rtl, out, *, top=None, tb=None, backend="local", rounds=10,
             except (OSError, RuntimeError, ValueError) as exc:
                 entry["message"] = diagnostic(exc)
 
-        # Deferred pruning (Phase 20 reuse): keep depth-feasible cmp-sub-* seeds whose raw area
-        # stayed near baseline so Phase 4b (`xsafe-deepsyn` / `xsafe-deep-simp`) can recover area.
+        # Deferred pruning (Phase 20/24): keep timing-feasible arithmetic prefix/cmp-sub seeds
+        # whose raw area stayed near baseline so Phase 4b can recover both area and delay_ps.
+        lbl = str(state["label"])
+        is_deferrable = lbl.startswith("cmp-sub-") or lbl in (
+            "sklansky-arith", "sklansky-level-opt", "brent-kung-arith", "kogge-stone-arith",
+        )
         if (
             backend != "deepseek"
             and candidate_path
             and metrics
-            and str(state["label"]).startswith("cmp-sub-")
+            and is_deferrable
             and (state["verified"] or "skipped sec" in str(state.get("message", "")).lower())
         ):
             limit = state["baseline"]["depth"] if max_depth is None else max_depth
-            if metrics["depth"] <= limit and metrics["area"] <= state["baseline"]["area"] * 1.15:
+            base_ps = state["baseline"].get("delay_ps")
+            cand_ps = metrics.get("delay_ps")
+            timing_near = (
+                metrics["depth"] <= limit
+                or (base_ps is not None and cand_ps is not None and float(cand_ps) <= float(base_ps) * 1.15)
+            )
+            if timing_near and metrics["area"] <= state["baseline"]["area"] * 1.15:
                 extracted_def = _extract_elab_module(
                     Path(candidate_path).read_text(encoding="utf-8"), top
                 )
@@ -626,7 +749,7 @@ def run_case(rtl, out, *, top=None, tb=None, backend="local", rounds=10,
                     rec["metrics"] = metrics
                     rec["candidate"] = cand_path.relative_to(run_dir).as_posix()
                     if not improves(metrics, state["best"], state["baseline"], max_depth):
-                        rec["message"] = f"Area={metrics['area']}, depth={metrics['depth']}; skipped SEC (does not beat incumbent)"
+                        rec["message"] = f"{_fmt_m(metrics)}; skipped SEC (does not beat incumbent)"
                         records.append(rec)
                         continue
                     passed, sec_msg = _run_sec(cand_path)
@@ -636,7 +759,7 @@ def run_case(rtl, out, *, top=None, tb=None, backend="local", rounds=10,
                         rec["accepted"] = True
                         state["best"] = metrics
                         state["path"] = str(cand_path)
-                        rec["message"] = f"Area={metrics['area']}, depth={metrics['depth']}; new best ({tag})"
+                        rec["message"] = f"{_fmt_m(metrics)}; new best ({tag})"
                 except (OSError, RuntimeError, ValueError) as exc:
                     rec["message"] = diagnostic(exc)
                 records.append(rec)
@@ -646,21 +769,46 @@ def run_case(rtl, out, *, top=None, tb=None, backend="local", rounds=10,
     if backend != "deepseek" and ctx["deferred_arith_seeds"]:
         deferred_seen = set(ctx["phase4_seeded_digests"])
         deferred_seeds = []
-        # Deduplicate and keep up to 3 promising depth-feasible cmp-sub-* seeds not yet run through Phase 4.
+        # Deduplicate and keep up to 2 best-cost timing-feasible arithmetic seeds not yet run through Phase 4.
         for item in sorted(
             ctx["deferred_arith_seeds"],
-            key=lambda x: (x["metrics"]["area"], x["metrics"]["depth"]),
+            key=lambda x: (ppa_cost(x["metrics"], state["baseline"]), x["metrics"]["area"], x["metrics"]["depth"]),
         ):
             if item["digest"] in deferred_seen:
                 continue
             deferred_seen.add(item["digest"])
             deferred_seeds.append(item)
-            if len(deferred_seeds) >= 3:
+            if len(deferred_seeds) >= 2:
                 break
         if deferred_seeds:
+            # Fast timing-balanced ABC recipes across top 2 seeds; heavy `&deepsyn` only on top 1 seed
+            # unless the incumbent already achieved >=10% reduction in both area and delay_ps.
             deferred_polish = _run_polish_pass(
-                deferred_seeds, ("xsafe-deepsyn", "xsafe-deep-simp"), "deferred_polish", "deferred-polish"
+                deferred_seeds,
+                ("xsafe-simple-bal", "xsafe-gates-bal", "xsafe-aig-rw-rf-bal"),
+                "deferred_polish",
+                "deferred-polish",
             )
+            def_limit = state["baseline"]["depth"] if max_depth is None else max_depth
+            base_ps = state["baseline"].get("delay_ps")
+            best_ps = state["best"].get("delay_ps")
+            already_strong = (
+                state["best"]["area"] <= state["baseline"]["area"] * 0.90
+                and (
+                    (base_ps is not None and best_ps is not None and float(best_ps) <= float(base_ps) * 0.90)
+                    or (base_ps is None and state["best"]["depth"] <= def_limit * 0.90)
+                )
+            )
+            if not already_strong:
+                best_area_seed = min(deferred_seeds, key=lambda x: (x["metrics"]["area"], x["metrics"].get("delay_ps", x["metrics"]["depth"])))
+                deferred_polish.extend(
+                    _run_polish_pass(
+                        [best_area_seed],
+                        ("xsafe-deepsyn", "xsafe-deep-simp"),
+                        "deferred_heavy",
+                        "deferred-polish",
+                    )
+                )
 
     post_polish = []
     if polish_after_model and ctx["model_polish_pool"]:
@@ -678,7 +826,14 @@ def run_case(rtl, out, *, top=None, tb=None, backend="local", rounds=10,
         seeds = []
         seen_seed_digests = set()
         for item in [x for x in pool if x["path"] == state["path"]] + ranked_pool:
-            if item["metrics"]["depth"] > limit:
+            base_ps = state["baseline"].get("delay_ps")
+            item_ps = item["metrics"].get("delay_ps")
+            timing_ok = (
+                item["metrics"]["depth"] <= limit
+                if (max_depth is not None or base_ps is None or item_ps is None)
+                else float(item_ps) <= float(base_ps) + 1e-6
+            )
+            if not timing_ok:
                 continue
             sd = _struct_digest(item["raw_source"])
             if sd in seen_seed_digests:
@@ -716,6 +871,8 @@ def run_case(rtl, out, *, top=None, tb=None, backend="local", rounds=10,
         "baseline": state["baseline"],
         "final": state["best"],
         "selection": "baseline_fallback" if fallback else "verified_candidate",
+        "sta_verdict": sta_verdict(state["baseline"], state["best"], equivalent=True, is_fallback=fallback),
+        "demo_verdict": demo_verdict(state["baseline"], state["best"], equivalent=True, is_fallback=fallback),
         "depth_limit": state["baseline"]["depth"] if max_depth is None else max_depth,
         "meets_depth_limit": state["best"]["depth"] <= (
             state["baseline"]["depth"] if max_depth is None else max_depth
@@ -728,6 +885,7 @@ def run_case(rtl, out, *, top=None, tb=None, backend="local", rounds=10,
         "post_polish": post_polish,
         "local_rounds": ctx["local_rounds"],
         "model_rounds": ctx["llm_calls"],
+        "planner_rounds": ctx["planner_calls"],
         "model_status": model_status,
         "experience_error": experience_error,
         "api_attempts": client.attempts if client else 0,

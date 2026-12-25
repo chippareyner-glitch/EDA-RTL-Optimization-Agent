@@ -1,8 +1,10 @@
 """Regression checks for proof/trace acceptance and mapped cell metrics."""
 
+import json
 import os
 from pathlib import Path
 import shutil
+import subprocess
 import tempfile
 import unittest
 
@@ -185,6 +187,10 @@ endmodule
             metrics = SynthEvaluator().evaluate(self.gold, "f", self.work / str(i))
             self.assertEqual(metrics.depth, i)
             self.assertEqual(metrics.area > 0, bool(i))
+            self.assertIsNotNone(metrics.delay_ps)
+            self.assertEqual(metrics.delay_ps > 0, bool(i))
+            timing = json.loads((self.work / str(i) / "timing_summary.json").read_text(encoding="utf-8"))
+            self.assertEqual(metrics.delay_ps, timing["delay_ps"])
 
     def test_register_before_and_after_sum(self):
         self.require_yosys()
@@ -272,9 +278,42 @@ endmodule
             mod = json.loads((sub / "t.json").read_text(encoding="utf-8"))["modules"]["t"]
             self.assertFalse(_prove_module_x_free(mod, sub, "chk"), f"{name} must not pass x-free proof")
 
+        # Synthetic dead-X module exercises the x-free monitor regardless of Yosys version.
+        dead_x_mod = {
+            "ports": {
+                "a": {"direction": "input", "bits": [2]},
+                "b": {"direction": "input", "bits": [3]},
+                "y": {"direction": "output", "bits": [4]},
+            },
+            "cells": {
+                "c_inv": {
+                    "type": "$not",
+                    "parameters": {"A_SIGNED": 0, "A_WIDTH": 1, "Y_WIDTH": 1},
+                    "port_directions": {"A": "input", "Y": "output"},
+                    "connections": {"A": [2], "Y": [5]},
+                },
+                "c_and": {
+                    "type": "$and",
+                    "parameters": {"A_SIGNED": 0, "B_SIGNED": 0, "A_WIDTH": 1, "B_WIDTH": 1, "Y_WIDTH": 1},
+                    "port_directions": {"A": "input", "B": "input", "Y": "output"},
+                    "connections": {"A": [2], "B": [5], "Y": [6]},
+                },
+                "c_mux": {
+                    "type": "$mux",
+                    "parameters": {"WIDTH": 1},
+                    "port_directions": {"A": "input", "B": "input", "S": "input", "Y": "output"},
+                    "connections": {"A": [3], "B": ["x"], "S": [6], "Y": [4]},
+                },
+            },
+        }
+        self.assertTrue(_prove_module_x_free(dead_x_mod, self.work / "deadx_syn", "chk"))
+
         # Dead procedural 'x' default inside mutually guarded branch is provably 2-state.
+        # Newer Yosys emits dead 'x' `$procmux` bits (clearing them via dead-X monitor);
+        # Yosys 0.33 folds them away before formal checking, so both proof paths are valid.
         gcd_gold = Path("benchmarks/public/gcd/gcd_v4.v")
         if gcd_gold.is_file():
+            from src.tools.formal_checker import _has_undef_bits, _has_undriven_bits
             cand = generate_rtlil_candidate(
                 gcd_gold.read_text(encoding="utf-8"),
                 gcd_gold.read_text(encoding="utf-8"),
@@ -283,6 +322,73 @@ endmodule
                 self.work / "gen_g4",
             )
             self.opt.write_text(cand, encoding="utf-8")
-            passed, msg = FormalChecker(timeout=30).verify(gcd_gold, self.opt, "TopModule", self.work / "g4_formal")
+            fdir = self.work / "g4_formal"
+            passed, msg = FormalChecker(timeout=30).verify(gcd_gold, self.opt, "TopModule", fdir)
             self.assertTrue(passed, msg)
-            self.assertIn("dead-X eliminated", msg)
+            ref_m = json.loads((fdir / "reference.json").read_text(encoding="utf-8"))["modules"]["reference"]
+            cand_m = json.loads((fdir / "candidate.json").read_text(encoding="utf-8"))["modules"]["candidate"]
+            if _has_undef_bits(ref_m) or _has_undef_bits(cand_m) or _has_undriven_bits(ref_m) or _has_undriven_bits(cand_m):
+                self.assertIn("dead-X eliminated", msg)
+            else:
+                self.assertIn("Yosys SAT proved", msg)
+
+    def test_xsafe_deepsyn_emits_abc_rc_and_succeeds(self):
+        self.require_yosys()
+        src = "module f(input [3:0] a, b, output [3:0] y); assign y = (a & b) | (~a & (a ^ b)); endmodule\n"
+        for mode in ("xsafe-deepsyn", "xsafe-deep-simp"):
+            gen_dir = self.work / f"gen_{mode}"
+            cand = generate_rtlil_candidate(src, src, "f", mode, gen_dir)
+            self.assertTrue((gen_dir / "abc.rc").is_file())
+            self.assertIn("compress2rs", (gen_dir / "abc.rc").read_text(encoding="utf-8"))
+            self.assertTrue(cand.strip())
+            emit_log = (gen_dir / "emit.log").read_text(encoding="utf-8", errors="replace")
+            self.assertNotIn("Segmentation fault", emit_log)
+            self.assertNotIn("cmd error", emit_log)
+
+    def test_inline_generate_wrapper_preserves_demo_score_and_nondefault_params(self):
+        self.require_yosys()
+        from src.optimizer.rtlil_arith import generate_rtlil_candidate
+        from src.tools.synth_evaluator import DemoEvaluator
+        from src.utils.verilog_helper import interface
+
+        src = (
+            "module p_add #(parameter W = 8) (input clk, input rst, "
+            "input [W-1:0] a, b, output reg [W-1:0] y);\n"
+            "  always @(posedge clk or posedge rst) begin\n"
+            "    if (rst) y <= 0;\n"
+            "    else y <= a + b;\n"
+            "  end\n"
+            "endmodule\n"
+        )
+        cand = generate_rtlil_candidate(src, src, "p_add", "xsafe-simple-gates", self.work / "gen_p")
+        self.assertIn("__eda_opt", cand)
+        self.assertIn("__eda_gold", cand)
+        self.assertEqual(interface(src, "p_add").signature(), interface(cand, "p_add").signature())
+
+        self.gold.write_text(src, encoding="utf-8")
+        self.opt.write_text(cand, encoding="utf-8")
+        # Default parameters: formal proof passes AND Demo evaluator sees real non-zero area.
+        ok, msg = FormalChecker(timeout=20).verify(self.gold, self.opt, "p_add", self.work / "formal_def")
+        self.assertTrue(ok, msg)
+        dm = DemoEvaluator().evaluate(self.opt, "p_add", self.work / "demo_p")
+        self.assertGreater(dm.area, 0.0)
+
+        # Non-default parameter override compiles cleanly and is formally equivalent to baseline.
+        if shutil.which(os.environ.get("IVERILOG_BIN", "iverilog")):
+            for extra in ([], ["-Pp_add.W=12"]):
+                proc = subprocess.run(
+                    ["iverilog", "-g2012", "-t", "null", "-s", "p_add", *extra, str(self.opt)],
+                    capture_output=True, text=True,
+                )
+                self.assertEqual(0, proc.returncode, proc.stderr)
+        # Formal proof at overridden width W=12 using Yosys chparam.
+        from src.tools.yosys_runner import run_yosys
+        sat_log = run_yosys(
+            "read_verilog -sv gold.v\nchparam -set W 12 p_add\nhierarchy -check -top p_add\nflatten\nproc\nasync2sync\nopt\ndesign -stash g\n"
+            "design -reset\nread_verilog -sv opt.v\nchparam -set W 12 p_add\nhierarchy -check -top p_add\nflatten\nproc\nasync2sync\nopt\ndesign -stash c\n"
+            "design -reset\ndesign -copy-from g -as g p_add\ndesign -copy-from c -as c p_add\n"
+            "miter -equiv -flatten -make_assert g c miter\n"
+            "sat -seq 4 -verify -prove-asserts -set-at 1 in_rst 1 -show-inputs -show-outputs miter\n",
+            self.work, name="param12_equiv", timeout=30,
+        )
+        self.assertIn("SUCCESS", sat_log)
