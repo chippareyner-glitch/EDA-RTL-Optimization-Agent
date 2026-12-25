@@ -575,3 +575,11 @@
     - `gcd_v5`：`2137.842 → 2089.164 (-2.28%)` | `8123.61 → 8035.70 ps (-1.08%)` | `d 167/164` (`258.3s`)
 - **探索否定记录（不合入）**：在 `case4` (`div_16bit`) 上实测了 `brent-kung`/`kogge-stone` `cmp-sub`、`resyn2-l`、`brent-kung-level-opt`/`kogge-stone-level-opt` 及 2 种非恢复式除法原型（10b/11b 均 `>4200 ps`, `+36%~+40%` 变慢），均未全面超越 `sklansky-level-opt + xsafe-gates-bal` (`763.952 / 3035.65 ps`)。
 - **备注**：`case3` 因 `&deepsyn -T 2` 的墙钟时间非确定性在 v1 (`433.580 / 1143.45 ps`) 与 v2 (`442.092 / 1116.39 ps`) 间在 Pareto 前沿上微调，两者均双 `ACCEPT`。
+
+### [2026-12-25 22:04] Codex 认领 T26.MCP
+- 在独立 worktree 复用 Phase 25 工作区，新增实验入口，不改主流水线。
+
+### [2026-12-25 22:11] Codex 完成 T26.MCP
+- 仅在 codex/mcp-rtl-search 分支新增 [实验、复现指令与结果](experiments/README.md)。4 种策略各跑 8 例，每例 4 个操作。固定 7/8，自由模型 5/8，菜单模型 7/8，结构经验 8/8。含预跑 25 次请求、10179 Token。
+- 运行 python -m unittest experiments.test_mcp -v 通过 5 项，python -m experiments.audit_mcp 校验 32 项，非默认参数编译 12/12。guided case7 中有仿真通过但 SAT 失败的中间候选，未入选。
+- 建议保留形式验证，以结构策略为低预算起点。接入主线前先用独立域外样本验证，再确定 AI 增量搜索的触发条件。合并时注意 1c85965 是原工作区快照，可单独移植后续实验提交。

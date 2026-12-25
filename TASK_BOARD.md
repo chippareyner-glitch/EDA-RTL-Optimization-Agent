@@ -132,3 +132,6 @@
 详见 [Phase 24 要求同步](COLLABORATION.md#phase-24)。
 
 复现命令及验收要点见 [Gemini 优化交接](COLLABORATION.md#phase-23)。
+
+### Phase 26 — MCP 自主调度实验（独立分支）
+- [x] **T26.MCP** 对照固定策略和 AI 选择配方，保留时序及验证证据 [DONE: Codex]
