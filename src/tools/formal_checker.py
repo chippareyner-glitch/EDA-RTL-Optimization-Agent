@@ -332,6 +332,48 @@ def eval_4state_module_exhaustive(module, *, max_inputs=16):
     return [(pn, bi) for pn, bi, _ in in_entries], out
 
 
+def _has_tainted_word_op(module):
+    """Return True if any non-bitwise/non-mux word op receives 'x'/'z' or undriven bits.
+
+    Yosys `techmap` lowers `$add`/`$sub`/`$mul`/etc. into 1-bit gates, which changes
+    IEEE 1364 word-level X-pessimism (e.g., `8'd0 + 1'bx` becomes `8'b0000000x` instead
+    of `8'bxxxxxxxx`). When True, keep the word-level Yosys dual-rail SAT prover.
+    """
+    word_ops = {
+        "$add", "$sub", "$mul", "$div", "$mod", "$pow", "$alu", "$lcu", "$fa", "$macc",
+        "$lt", "$le", "$gt", "$ge", "$eq", "$ne", "$shl", "$shr", "$sshl", "$sshr", "$shift", "$shiftx",
+    }
+    driven = set()
+    for pinfo in module.get("ports", {}).values():
+        if pinfo.get("direction") in ("input", "inout"):
+            driven.update(b for b in pinfo.get("bits", []) if isinstance(b, int))
+    for cell in module.get("cells", {}).values():
+        pdirs = cell.get("port_directions", {})
+        for pn, bs in cell.get("connections", {}).items():
+            if pdirs.get(pn) == "output":
+                driven.update(b for b in bs if isinstance(b, int))
+    tainted = set()
+    changed = True
+    while changed:
+        changed = False
+        for cell in module.get("cells", {}).values():
+            pdirs = cell.get("port_directions", {})
+            ins, outs = [], []
+            for pn, bs in cell.get("connections", {}).items():
+                if pdirs.get(pn) == "output":
+                    outs.extend(b for b in bs if isinstance(b, int))
+                else:
+                    ins.extend(bs)
+            if any(b in ("x", "z") or (isinstance(b, int) and (b not in driven or b in tainted)) for b in ins):
+                if cell["type"] in word_ops:
+                    return True
+                for ob in outs:
+                    if ob not in tainted:
+                        tainted.add(ob)
+                        changed = True
+    return False
+
+
 def _try_exhaustive_comb_proof(work, ports, *, has_undef, dead_x_cleared, timeout, yosys_bin=None):
     """Attempt exact 2^N bit-parallel equivalence check for <=16-input 2-state or 4-state designs."""
     src_cmds = (
@@ -951,7 +993,7 @@ class FormalChecker:
                 )
                 if 1 <= total_in <= 16 and not any(
                     p.get("direction") == "inout" for p in ref_mod.get("ports", {}).values()
-                ):
+                ) and (not has_undef or (not _has_tainted_word_op(ref_mod) and not _has_tainted_word_op(cand_mod))):
                     exh = _try_exhaustive_comb_proof(
                         work,
                         ports,

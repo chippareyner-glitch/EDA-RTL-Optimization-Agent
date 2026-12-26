@@ -444,6 +444,7 @@ NETLIST_RULES = [
 
 RTLIL_ARITH_RULES = [
     "native-multiplier",
+    "mux-mul-share",
     "egglog-eqsat",
     "speculative-late-inc",
     "addsub-mux-share",

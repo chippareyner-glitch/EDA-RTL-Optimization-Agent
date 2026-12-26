@@ -1273,6 +1273,45 @@ endmodule
             ok_mx, msg_mx = checker.verify(g_mx, c_mx, "mmx", root / "f_mx")
             self.assertTrue(ok_mx, msg_mx)
 
+    def test_mux_mul_share_hoists_and_guards_taint(self):
+        from src.config import OUTPUT_DIR
+        from src.optimizer.rtlil_arith import _KEEP_UNDEFINED, _elaborate, generate_rtlil_candidate
+        from src.tools.formal_checker import FormalChecker
+
+        src = (
+            "module m_share(input clk, input rst, input [1:0] sel, "
+            "input [2:0] x0, x1, x2, x3, c0, c1, c2, c3, output reg [7:0] acc);\n"
+            "  always @(posedge clk or posedge rst) begin\n"
+            "    if (rst) acc <= 0;\n"
+            "    else case (sel)\n"
+            "      2'd0: acc <= acc + x0 * c0;\n"
+            "      2'd1: acc <= acc + x1 * c1;\n"
+            "      2'd2: acc <= acc + x2 * c2;\n"
+            "      default: acc <= acc + x3 * c3;\n"
+            "    endcase\n"
+            "  end\nendmodule\n"
+        )
+        with tempfile.TemporaryDirectory(dir=OUTPUT_DIR) as tmp:
+            root = Path(tmp)
+            code = generate_rtlil_candidate(src, src, "m_share", "mux-mul-share", root / "gen")
+            (root / "chk").mkdir()
+            (root / "chk/input.v").write_text(code, encoding="utf-8")
+            doc = _elaborate(code, "m_share", _KEEP_UNDEFINED, root / "chk", {})
+            muls = sum(1 for c in doc["modules"]["m_share"]["cells"].values() if c["type"] == "$mul")
+            self.assertEqual(1, muls, f"Expected 4 multipliers shared into 1, got {muls}")
+
+            gp = root / "g.v"
+            cp = root / "c.v"
+            gp.write_text(src, encoding="utf-8")
+            cp.write_text(code, encoding="utf-8")
+            ok, msg = FormalChecker(timeout=30).verify(gp, cp, "m_share", root / "formal")
+            self.assertTrue(ok, msg)
+
+            # Taint guard: explicit 'x' inside a case arm must prevent sharing.
+            x_src = src.replace("acc <= acc + x3 * c3;", "acc <= 8'hxx;")
+            with self.assertRaises(ValueError):
+                generate_rtlil_candidate(x_src, x_src, "m_share", "mux-mul-share", root / "x_gen")
+
 
 
 

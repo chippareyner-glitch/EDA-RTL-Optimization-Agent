@@ -1369,6 +1369,21 @@ def generate_rtlil_candidate(source_for_elab, original_source, top, mode, work_d
         doc = _elaborate(source_for_elab, top, _KEEP_UNDEFINED, work, elaboration_cache)
         return _native_multiplier(doc, original_source, top)
 
+    if mode == "mux-mul-share":
+        from src.optimizer.mux_sharing import apply_mux_resource_sharing
+
+        # Elaborate with `_KEEP_UNDEFINED` BEFORE `opt_share` splits clean `$pmux` trees!
+        doc = _elaborate(source_for_elab, top, _KEEP_UNDEFINED, work, elaboration_cache)
+        if not apply_mux_resource_sharing(doc, top):
+            raise ValueError("No matching mux/pmux multiplier structures for mux-mul-share")
+        (work / "opt.json").write_text(json.dumps(doc), encoding="utf-8")
+        run_yosys(
+            f"read_json opt.json\n{_KEEP_UNDEFINED}\nopt_clean\nrename {top} {internal}\nwrite_verilog -noattr mapped.v",
+            work, name="emit",
+        )
+        netlist = (work / "mapped.v").read_text(encoding="utf-8")
+        return _wrap_parameterized_netlist(original_source, top, internal, netlist)
+
     if mode == "egglog-eqsat":
         from src.optimizer.egglog_eqsat import apply_egglog_eqsat
 
