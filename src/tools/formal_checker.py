@@ -159,17 +159,191 @@ def eval_2state_module_exhaustive(module, *, max_inputs=16):
     return [(pn, bi) for pn, bi, _ in in_entries], out
 
 
-def _try_exhaustive_comb_proof(work, ports, *, dead_x_cleared, timeout, yosys_bin=None):
-    """Attempt exact 2^N bit-parallel equivalence check for <=16-input 2-state designs."""
+def _has_z_bits(module):
+    for port in module.get("ports", {}).values():
+        if any(b == "z" for b in port.get("bits", [])):
+            return True
+    for cell in module.get("cells", {}).values():
+        for bits in cell.get("connections", {}).values():
+            if any(b == "z" for b in bits):
+                return True
+        for val in cell.get("parameters", {}).values():
+            if isinstance(val, str) and "z" in val.lower():
+                return True
+    return False
+
+
+def eval_4state_module_exhaustive(module, *, max_inputs=16):
+    """Evaluate all 2^N 2-state primary-input vectors under exact IEEE 1364 4-state gate rules.
+
+    Each wire carries canonical dual-rail `(v, u)` masks:
+      `u=0, v=0` -> `'0'`, `u=0, v=1` -> `'1'`, `u=1, v=0` -> `'x'`.
+    Handles internal `'x'` literals and undriven internal wires conservatively as `'x'`.
+    Returns `(port_order_in, {out_port: tuple_of_(v,u)})` or `None` if unsupported (seq/inout/'z').
+    """
+    if any(SEQ_CELL_RE.fullmatch(c["type"]) for c in module.get("cells", {}).values()):
+        return None
+    if any(p.get("direction") not in ("input", "output") for p in module.get("ports", {}).values()):
+        return None
+    if _has_z_bits(module):
+        return None
+    if any(
+        isinstance(val, str) and any(ch in val.lower() for ch in ("x", "z"))
+        for c in module.get("cells", {}).values()
+        for val in c.get("parameters", {}).values()
+    ):
+        return None
+    in_entries = []
+    for pname in sorted(module.get("ports", {})):
+        pinfo = module["ports"][pname]
+        if pinfo["direction"] == "input":
+            for bidx, b in enumerate(pinfo["bits"]):
+                if not isinstance(b, int):
+                    return None
+                in_entries.append((pname, bidx, b))
+    n_in = len(in_entries)
+    if n_in == 0 or n_in > max_inputs:
+        return None
+
+    mask, in_masks = _build_in_masks(n_in)
+    vals = {b: (mv, 0) for (_, _, b), mv in zip(in_entries, in_masks)}
+
+    driven = {b for _, _, b in in_entries}
+    for c in module.get("cells", {}).values():
+        pdirs = c.get("port_directions", {})
+        for pname, bits in c["connections"].items():
+            if pdirs.get(pname) == "output":
+                driven.update(b for b in bits if isinstance(b, int))
+
+    def get_vu(b):
+        if b == "0":
+            return 0, 0
+        if b == "1":
+            return mask, 0
+        if b == "x":
+            return 0, mask
+        if b not in driven:
+            return 0, mask
+        return vals[b]
+
+    def _and(a, b):
+        va, ua = a
+        vb, ub = b
+        a0 = (mask ^ ua) & (mask ^ va)
+        b0 = (mask ^ ub) & (mask ^ vb)
+        a1 = (mask ^ ua) & va
+        b1 = (mask ^ ub) & vb
+        d0 = a0 | b0
+        d1 = a1 & b1
+        return d1, mask ^ (d0 | d1)
+
+    def _or(a, b):
+        va, ua = a
+        vb, ub = b
+        a0 = (mask ^ ua) & (mask ^ va)
+        b0 = (mask ^ ub) & (mask ^ vb)
+        a1 = (mask ^ ua) & va
+        b1 = (mask ^ ub) & vb
+        d1 = a1 | b1
+        d0 = a0 & b0
+        return d1, mask ^ (d0 | d1)
+
+    def _not(a):
+        va, ua = a
+        return (mask ^ ua) & (mask ^ va), ua
+
+    def _xor(a, b):
+        va, ua = a
+        vb, ub = b
+        u = ua | ub
+        return (va ^ vb) & (mask ^ u), u
+
+    def _mux(a, b, s):
+        va, ua = a
+        vb, ub = b
+        vs, us = s
+        a0 = (mask ^ ua) & (mask ^ va)
+        a1 = (mask ^ ua) & va
+        b0 = (mask ^ ub) & (mask ^ vb)
+        b1 = (mask ^ ub) & vb
+        s0 = (mask ^ us) & (mask ^ vs)
+        s1 = (mask ^ us) & vs
+        d1 = (s1 & b1) | (s0 & a1) | (us & a1 & b1)
+        d0 = (s1 & b0) | (s0 & a0) | (us & a0 & b0)
+        return d1, mask ^ (d0 | d1)
+
+    supported = {
+        "$_NOT_", "$_BUF_", "$_AND_", "$_OR_", "$_XOR_",
+        "$_XNOR_", "$_NAND_", "$_NOR_", "$_ANDNOT_", "$_ORNOT_", "$_MUX_",
+    }
+    pending = {}
+    for cn, c in module.get("cells", {}).items():
+        ct = c["type"]
+        if ct == "$scopeinfo":
+            continue
+        if ct not in supported:
+            return None
+        pending[cn] = c
+
+    while pending:
+        progressed = False
+        for cn, c in list(pending.items()):
+            conns = c["connections"]
+            pdirs = c.get("port_directions", {})
+            ins = [b for p, bs in conns.items() if pdirs.get(p) == "input" for b in bs]
+            if not all(b in ("0", "1", "x") or b not in driven or b in vals for b in ins):
+                continue
+            t = c["type"]
+            if t == "$_NOT_":
+                res = _not(get_vu(conns["A"][0]))
+            elif t == "$_BUF_":
+                res = get_vu(conns["A"][0])
+            elif t == "$_AND_":
+                res = _and(get_vu(conns["A"][0]), get_vu(conns["B"][0]))
+            elif t == "$_OR_":
+                res = _or(get_vu(conns["A"][0]), get_vu(conns["B"][0]))
+            elif t == "$_XOR_":
+                res = _xor(get_vu(conns["A"][0]), get_vu(conns["B"][0]))
+            elif t == "$_XNOR_":
+                res = _not(_xor(get_vu(conns["A"][0]), get_vu(conns["B"][0])))
+            elif t == "$_NAND_":
+                res = _not(_and(get_vu(conns["A"][0]), get_vu(conns["B"][0])))
+            elif t == "$_NOR_":
+                res = _not(_or(get_vu(conns["A"][0]), get_vu(conns["B"][0])))
+            elif t == "$_ANDNOT_":
+                res = _and(get_vu(conns["A"][0]), _not(get_vu(conns["B"][0])))
+            elif t == "$_ORNOT_":
+                res = _or(get_vu(conns["A"][0]), _not(get_vu(conns["B"][0])))
+            else:
+                res = _mux(get_vu(conns["A"][0]), get_vu(conns["B"][0]), get_vu(conns["S"][0]))
+            vals[conns["Y"][0]] = res
+            del pending[cn]
+            progressed = True
+        if not progressed:
+            return None
+
+    out = {}
+    for pname in sorted(module.get("ports", {})):
+        pinfo = module["ports"][pname]
+        if pinfo["direction"] == "output":
+            if not all(b in ("0", "1", "x") or b not in driven or b in vals for b in pinfo["bits"]):
+                return None
+            out[pname] = tuple(get_vu(b) for b in pinfo["bits"])
+    return [(pn, bi) for pn, bi, _ in in_entries], out
+
+
+def _try_exhaustive_comb_proof(work, ports, *, has_undef, dead_x_cleared, timeout, yosys_bin=None):
+    """Attempt exact 2^N bit-parallel equivalence check for <=16-input 2-state or 4-state designs."""
     src_cmds = (
         "read_json reference_2s.json\nread_json candidate_2s.json"
         if dead_x_cleared
         else "read_rtlil pair.il"
     )
+    opt_cmd = "opt -fast" if not has_undef else "opt_expr -keepdc\nopt_clean"
     script = (
         f"{src_cmds}\n"
-        "cd reference\nflatten\ntechmap\nopt -fast\ncd ..\n"
-        "cd candidate\nflatten\ntechmap\nopt -fast\ncd ..\n"
+        f"cd reference\nflatten\ntechmap\n{opt_cmd}\ncd ..\n"
+        f"cd candidate\nflatten\ntechmap\n{opt_cmd}\ncd ..\n"
         "write_json exh_pair.json\n"
     )
     try:
@@ -177,8 +351,12 @@ def _try_exhaustive_comb_proof(work, ports, *, dead_x_cleared, timeout, yosys_bi
         mods = json.loads((work / "exh_pair.json").read_text(encoding="utf-8")).get("modules", {})
         if "reference" not in mods or "candidate" not in mods:
             return None
-        r_res = eval_2state_module_exhaustive(mods["reference"])
-        c_res = eval_2state_module_exhaustive(mods["candidate"])
+        if has_undef:
+            r_res = eval_4state_module_exhaustive(mods["reference"])
+            c_res = eval_4state_module_exhaustive(mods["candidate"])
+        else:
+            r_res = eval_2state_module_exhaustive(mods["reference"])
+            c_res = eval_2state_module_exhaustive(mods["candidate"])
         if r_res is None or c_res is None or r_res[0] != c_res[0]:
             return None
         in_order, r_out = r_res
@@ -188,7 +366,7 @@ def _try_exhaustive_comb_proof(work, ports, *, dead_x_cleared, timeout, yosys_bi
             if rv is None or cv is None or len(rv) != len(cv):
                 return None
             for bidx, (rm, cm) in enumerate(zip(rv, cv)):
-                diff = rm ^ cm
+                diff = (rm[0] ^ cm[0]) | (rm[1] ^ cm[1]) if has_undef else (rm ^ cm)
                 if diff:
                     bad_idx = (diff & -diff).bit_length() - 1
                     witness = []
@@ -199,9 +377,11 @@ def _try_exhaustive_comb_proof(work, ports, *, dead_x_cleared, timeout, yosys_bi
                         bits = "".join(str(seen_p[pn][k]) for k in sorted(seen_p[pn], reverse=True))
                         witness.append(f"{pn}={len(bits)}'b{bits}")
                     wstr = f" (witness {', '.join(witness[:6])})" if witness else ""
-                    return False, f"Output mismatch in exhaustive 2^{len(in_order)} proof on {p}[{bidx}]{wstr}"
+                    kind = "4-state " if has_undef else ""
+                    return False, f"Output mismatch in exhaustive {kind}2^{len(in_order)} proof on {p}[{bidx}]{wstr}"
         note = "; dead-X eliminated" if dead_x_cleared else ""
-        return True, f"Exhaustive 2^{len(in_order)} bit-parallel proof verified {', '.join(ports)} (default parameters{note})."
+        kind = "4-state " if has_undef else ""
+        return True, f"Exhaustive {kind}2^{len(in_order)} bit-parallel proof verified {', '.join(ports)} (default parameters{note})."
     except (OSError, RuntimeError, ValueError):
         return None
 
@@ -766,18 +946,22 @@ class FormalChecker:
                 remaining = deadline - monotonic()
                 if remaining <= 0:
                     return False, f"Formal verification exceeded {self.timeout}s; see {work}"
-                if not has_undef:
-                    total_in = sum(
-                        len(p["bits"]) for p in ref_mod.get("ports", {}).values() if p.get("direction") == "input"
+                total_in = sum(
+                    len(p["bits"]) for p in ref_mod.get("ports", {}).values() if p.get("direction") == "input"
+                )
+                if 1 <= total_in <= 16 and not any(
+                    p.get("direction") == "inout" for p in ref_mod.get("ports", {}).values()
+                ):
+                    exh = _try_exhaustive_comb_proof(
+                        work,
+                        ports,
+                        has_undef=has_undef,
+                        dead_x_cleared=dead_x_cleared,
+                        timeout=remaining,
+                        yosys_bin=self.yosys_bin,
                     )
-                    if 1 <= total_in <= 16 and not any(
-                        p.get("direction") == "inout" for p in ref_mod.get("ports", {}).values()
-                    ):
-                        exh = _try_exhaustive_comb_proof(
-                            work, ports, dead_x_cleared=dead_x_cleared, timeout=remaining, yosys_bin=self.yosys_bin
-                        )
-                        if exh is not None:
-                            return exh
+                    if exh is not None:
+                        return exh
                 remaining = deadline - monotonic()
                 if remaining <= 0:
                     return False, f"Formal verification exceeded {self.timeout}s; see {work}"

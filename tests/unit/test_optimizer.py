@@ -1240,6 +1240,39 @@ endmodule
             with self.assertRaises(ValueError):
                 generate_rtlil_candidate(non_mul, non_mul, "notmul", "native-multiplier", root / "nonmul")
 
+    def test_exhaustive_4state_proof_catches_x_bugs(self):
+        from src.config import OUTPUT_DIR
+        from src.tools.formal_checker import FormalChecker
+
+        checker = FormalChecker(timeout=15)
+        with tempfile.TemporaryDirectory(dir=OUTPUT_DIR) as tmp:
+            root = Path(tmp)
+            # Good 4-state equivalent: mux(s, a*b, 8'hx) == mux(s, b*a, 8'hx) (13 inputs -> 2^13 vectors)
+            g_good = root / "g_good.v"
+            c_good = root / "c_good.v"
+            g_good.write_text("module m4s(input s, input [3:0] a, b, output [7:0] y); assign y = s ? (a * b) : 8'hxx; endmodule\n")
+            c_good.write_text("module m4s(input s, input [3:0] a, b, output [7:0] y); assign y = s ? (b * a) : 8'hxx; endmodule\n")
+            ok_g, msg_g = checker.verify(g_good, c_good, "m4s", root / "f_good")
+            self.assertTrue(ok_g, msg_g)
+            self.assertIn("Exhaustive 4-state 2^9", msg_g)
+
+            # IEEE 1364 trap: `x ^ x` MUST be `x`, NOT `0`!
+            g_xor = root / "g_xor.v"
+            c_xor = root / "c_xor.v"
+            g_xor.write_text("module mx(input a, input s, output y); wire w = s ? a : 1'bx; assign y = w ^ w; endmodule\n")
+            c_xor.write_text("module mx(input a, input s, output y); wire w = s ? a : 1'bx; assign y = 1'b0; endmodule\n")
+            ok_x, msg_x = checker.verify(g_xor, c_xor, "mx", root / "f_xor")
+            self.assertFalse(ok_x)
+            self.assertIn("Exhaustive 4-state" if "Exhaustive" in msg_x else "exhaustive 4-state", msg_x)
+
+            # IEEE 1364 trap: `s ? 1'b1 : 1'b1` when `s=1'bx` MUST be `1'b1`!
+            g_mx = root / "g_mx.v"
+            c_mx = root / "c_mx.v"
+            g_mx.write_text("module mmx(input a, output y); assign y = (a ? a : 1'bx) ? 1'b1 : 1'b1; endmodule\n")
+            c_mx.write_text("module mmx(input a, output y); assign y = 1'b1; endmodule\n")
+            ok_mx, msg_mx = checker.verify(g_mx, c_mx, "mmx", root / "f_mx")
+            self.assertTrue(ok_mx, msg_mx)
+
 
 
 
