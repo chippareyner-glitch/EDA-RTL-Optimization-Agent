@@ -1121,6 +1121,34 @@ endmodule
         tc2_res = report["actions"][1]["result"]
         self.assertFalse(tc2_res["verified"])
 
+    def test_tool_agent_compact_history_preserves_reasoning(self):
+        from src.optimizer.tool_agent import _compact_history
+
+        big_v = "module m(input a, output b);\n  assign b = a;\nendmodule\n" * 20
+        msgs = [
+            {"role": "assistant", "content": "", "reasoning_content": "keep me", "tool_calls": [
+                {"id": "1", "type": "function", "function": {"name": "read_checkpoint", "arguments": '{"checkpoint_id":"c0"}'}},
+            ]},
+            {"role": "tool", "tool_call_id": "1", "content": json.dumps({"checkpoint_id": "c0", "verilog": big_v})},
+            {"role": "assistant", "content": "", "reasoning_content": "keep me 2", "tool_calls": [
+                {"id": "2", "type": "function", "function": {"name": "propose_verilog_rewrite", "arguments": json.dumps({"checkpoint_id": "c0", "rationale": "x", "verilog_code": big_v})}},
+                {"id": "3", "type": "function", "function": {"name": "read_checkpoint", "arguments": '{"checkpoint_id":"c1"}'}},
+            ]},
+            {"role": "tool", "tool_call_id": "2", "content": '{"checkpoint":{"id":"c1"}}'},
+            {"role": "tool", "tool_call_id": "3", "content": json.dumps({"checkpoint_id": "c1", "verilog": big_v})},
+        ]
+        _compact_history(msgs, keep_latest_read=True)
+        # Reasoning content MUST be preserved verbatim for DeepSeek thinking mode.
+        self.assertEqual("keep me", msgs[0]["reasoning_content"])
+        self.assertEqual("keep me 2", msgs[2]["reasoning_content"])
+        # Old read_checkpoint body is compacted, latest read_checkpoint body stays intact.
+        self.assertIn("omitted", json.loads(msgs[1]["content"])["verilog"])
+        self.assertEqual(big_v, json.loads(msgs[4]["content"])["verilog"])
+        # Bulky verilog_code tool arg is compacted.
+        rw_args = json.loads(msgs[2]["tool_calls"][0]["function"]["arguments"])
+        self.assertIn("compacted", rw_args["verilog_code"])
+
+
 
 
 

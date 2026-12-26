@@ -53,15 +53,14 @@ HARD CONSTRAINTS:
 - `synth.ys` re-runs `dc2; dretime; &dch -f; &nf; stime -p`, so gate sizing is overwritten — only structural topology, arithmetic microarchitecture, algebraic factoring/strength-reduction, MUX/control simplification, and FF/retiming changes survive!
 
 STRATEGY:
-1. Start by calling `inspect_design` (and `read_checkpoint("c0")` if helpful and compact) to identify the real bottleneck and critical path.
-2. Pick the highest-leverage tool(s):
-   - Algebraic / mul / add-sub / mux-const opportunities -> `run_arith_pass` with `egglog-eqsat`, `addsub-mux-share`, `cfz-deepsyn`, or invent a new algebraic rule via `propose_egglog_rule` (SAT-proved before applying!).
-   - Compare-subtract chains -> `run_arith_pass` (`cmp-sub-*`, `sklansky-level-opt`, `kogge-stone-arith`, `brent-kung-arith`) or custom per-stage `run_cmp_sub_plan`.
-   - Structural / algorithmic bottlenecks (barrel shifter, divider, rounding, accumulator, LIFO/FIFO pointer encoding, FSM/control decoding, fanout-heavy carry chains, redundant registers) -> BE BOLD and use `propose_verilog_rewrite` to try cleaner microarchitectures! If verification fails, read the counterexample and fix it.
-   - Gate-level polishing -> `run_gate_pass` (ABC or mockturtle `mt-*` + optional `post_abc`).
-   - Once you have 1–4 diverse promising checkpoints (especially after a good `propose_verilog_rewrite` or arithmetic transform), call `run_pareto_beam` to squeeze peak PPA in parallel!
-3. Always make sure your best candidate is verified (`verify_checkpoint` if not already verified), then call `finish`.
-4. Avoid repeating identical failed calls; keep reasoning crisp and decisive. You can issue multiple independent tool calls in one turn to save rounds/tokens."""
+1. Turn 1: call `inspect_design` and `read_checkpoint("c0")` together in one turn.
+2. Focus turns on HIGH-LEVERAGE structural & algebraic moves (do NOT waste turns probing many single `run_gate_pass` recipes before `run_pareto_beam`!):
+   - Algebraic / mul / add-sub / mux-const -> `run_arith_pass` (`egglog-eqsat`, `addsub-mux-share`, `cfz-deepsyn`) or invent & SAT-prove a new rule via `propose_egglog_rule`.
+   - Compare-subtract chains -> `run_arith_pass` (`cmp-sub-*`, `sklansky-level-opt`, `kogge-stone-arith`, `brent-kung-arith`) or `run_cmp_sub_plan`.
+   - Structural / algorithmic bottlenecks (barrel shifter, divider, rounding carry-in, sign-mag add/sub, accumulator, LIFO/FIFO pointers, FSM decode, fanout) -> BE BOLD with `propose_verilog_rewrite` (1-2 clean, concise rewrites per turn)! If `FORMAL_FAIL`/`SIM_FAIL`, read the counterexample and fix it.
+3. Once you have 1-3 promising diverse checkpoints (e.g. `c0` plus your best verified rewrite or arithmetic checkpoint), invoke `run_pareto_beam(checkpoint_ids=[...])` — it runs all top ABC + mockturtle recipes in parallel and verifies equivalence automatically!
+4. Keep reasoning crisp (a few short sentences). Verify your best candidate if unverified, then call `finish` before turns/tokens run out.
+5. Note: older `verilog_code` tool arguments and `read_checkpoint` bodies are automatically compacted in history to save tokens; re-call `read_checkpoint(cid)` anytime you need to inspect a checkpoint again."""
 
 
 TOOL_SCHEMAS = [
@@ -270,6 +269,49 @@ def _fmt_metrics(m: dict, base: dict) -> dict:
 
 def _dval(m: dict) -> float:
     return float(m["delay_ps"]) if m.get("delay_ps") is not None else float(m["depth"])
+
+
+def _compact_history(messages: list[dict], *, keep_latest_read: bool = True) -> None:
+    """Shrink bulky older Verilog payloads in tool history while preserving `reasoning_content`.
+
+    DeepSeek thinking mode requires `reasoning_content` to stay intact on assistant tool-call
+    messages, so we only replace large repeated `verilog_code` arguments and stale
+    `read_checkpoint` bodies with short checkpoint references.
+    """
+    read_indices = []
+    for idx, msg in enumerate(messages):
+        if msg.get("role") == "assistant" and msg.get("tool_calls"):
+            new_tcs = []
+            for tc in msg["tool_calls"]:
+                fn = tc.get("function") or {}
+                if fn.get("name") == "propose_verilog_rewrite":
+                    raw_args = fn.get("arguments") or "{}"
+                    try:
+                        parsed = json.loads(raw_args) if isinstance(raw_args, str) else dict(raw_args)
+                    except ValueError:
+                        new_tcs.append(tc)
+                        continue
+                    vc = parsed.get("verilog_code")
+                    if isinstance(vc, str) and len(vc) > 240:
+                        parsed["verilog_code"] = f"<compacted {len(vc)} chars; see checkpoint result below>"
+                        tc = dict(tc, function=dict(fn, arguments=json.dumps(parsed, ensure_ascii=False)))
+                new_tcs.append(tc)
+            msg["tool_calls"] = new_tcs
+        elif msg.get("role") == "tool":
+            raw = msg.get("content") or ""
+            if '"verilog":' in raw and len(raw) > 500:
+                read_indices.append(idx)
+
+    drop_reads = read_indices[:-1] if (keep_latest_read and read_indices) else read_indices
+    for idx in drop_reads:
+        try:
+            obj = json.loads(messages[idx]["content"])
+        except ValueError:
+            continue
+        if isinstance(obj, dict) and "verilog" in obj:
+            vlen = len(str(obj["verilog"]))
+            obj["verilog"] = f"<omitted {vlen} chars to save tokens; re-call read_checkpoint('{obj.get('checkpoint_id', 'c0')}') if needed>"
+            messages[idx]["content"] = json.dumps(obj, ensure_ascii=False)
 
 
 def _compact_cp(cp: dict, base: dict) -> dict:
@@ -689,7 +731,12 @@ def run_tool_agent_case(
             })
             continue
 
-        for tc in tool_calls:
+        turns_left = max_turns - turn
+        tokens_left_est = max(
+            0,
+            token_limit - int(getattr(client, "prompt_tokens", 0)) - int(getattr(client, "completion_tokens", 0)),
+        )
+        for tc_idx, tc in enumerate(tool_calls):
             tc_id = tc.get("id", "call_0")
             fn = tc.get("function", {})
             fn_name = fn.get("name", "")
@@ -705,14 +752,28 @@ def run_tool_agent_case(
                 "args": {k: (f"<{len(v)} chars>" if k == "verilog_code" and isinstance(v, str) else v) for k, v in parsed_args.items()},
                 "result": result_obj,
             })
+            # Attach compact budget status to the final tool result of each turn.
+            msg_payload = dict(result_obj) if isinstance(result_obj, dict) else {"result": result_obj}
+            if tc_idx == len(tool_calls) - 1 and not is_done:
+                msg_payload["budget"] = {
+                    "turns_left": turns_left,
+                    "tokens_left": tokens_left_est,
+                    "best_verified": best_id,
+                }
+                if turns_left <= 2 or tokens_left_est < 18000:
+                    msg_payload["budget"]["hint"] = (
+                        "Wrap up now: call run_pareto_beam on your top 1-3 diverse checkpoints (if not yet run), then call finish."
+                    )
             messages.append({
                 "role": "tool",
                 "tool_call_id": tc_id,
-                "content": json.dumps(result_obj, ensure_ascii=False),
+                "content": json.dumps(msg_payload, ensure_ascii=False),
             })
             if is_done:
                 final_summary = result_obj.get("agent_summary", "")
                 done = True
+        # Compact older verbose Verilog payloads so context stays lean across turns.
+        _compact_history(messages, keep_latest_read=True)
         if done:
             break
 
