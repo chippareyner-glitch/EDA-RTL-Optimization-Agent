@@ -46,7 +46,7 @@
 │       └── report_writer.py       # Markdown & JSON 评测报告生成
 ├── yosys/                         # Yosys 综合与形式验证脚本及 Nangate45 工艺库
 ├── benchmarks/                    # 基准数据集与批量跑分脚本 run_benchmarks.py
-├── tests/                         # 26 项单元与集成回归测试
+├── tests/                         # 46 项单元与集成回归测试
 └── docs/                          # 期末大作业设计方案报告
 ```
 
@@ -67,6 +67,9 @@ if (-not (Test-Path .env)) { Copy-Item .env.example .env }
 
 # 4. 运行 Public Cases 1~8 全量基准评测
 .\.venv\Scripts\python.exe benchmarks/run_benchmarks.py --backend local --out output/rtlscout_final
+# Linux / macOS 等价命令（需使用项目 .venv）
+.venv/bin/python -m unittest discover -s tests -v
+.venv/bin/python benchmarks/run_benchmarks.py --backend local --out output/linux_deepsyn_fix
 ```
 
 ### 接入 DeepSeek 与跨电路经验
@@ -94,4 +97,8 @@ Agent 根据组合或时序类型和运算符匹配检索至多两条经验。�
 
 ## 公开测试集评测摘要（Public Cases 1~8, `local`）
 
-在 Nangate45 标准工艺库与严格形式化+四态仿真双重验证下，实现 **8/8（100%）全部正收益**，总面积下降 **10.75%**（均值 `-6.17%`），总逻辑深度下降 **7.79%**（均值 `-8.04%`），全量总耗时 **202.96s**。
+- **Windows 归档（Phase 21，`local`）**：**8/8（100%）正收益**，总面积 `4531.310 → 3968.986 µm²`（**`-12.41%`**，均值 `-7.72%`），总逻辑深度 `154 → 143`（**`-7.14%`**，均值 `-7.84%`），耗时 `231.43s`；叠加 Phase 18 `case6` 混合突破后为 `4006.226 µm²`（旧基线）。
+- **Linux `Yosys 0.33` 最终 TA 口径实测（Phase 25 `output/phase25_sta_local_v2`，完整面积含 FF + `ABC stime -p` 真实延时 `ps`，0 API）**：**8/8（100%）STA & Demo 双 `ACCEPT`、0 退化**，总面积 `4645.424 →` **`4200.140 µm²`（`-9.59%`，均值 `-5.41%`）**，总真实延时 `7238.24 →` **`6515.44 ps`（`-9.99%`，均值 `-14.72%`）**，总深度 `179 → 140`（`556.63s`）；`case2/3/7` 参数覆盖与 `chparam` 形式等价 3/3 通过；5 组未见 OOD 变体（`addsubz_v3`/`mult8_e2`/`popcount3_v1`/`gcd_v4`/`gcd_v5`）全部 **5/5 STA & Demo 双 `ACCEPT`**。
+- **Linux `Yosys 0.33` Phase 24 阶段归档（0 API / 混合对照）**：`phase24_sta_local`（6/8 ACCEPT，总面积 `-8.34%`、真实延时 `-4.66%`）；`phase24_sta_hybrid`（`deepseek-flash`, `36,242` tokens，持平 6/8 ACCEPT）；`phase24_sta_local_v2`（8/8 ACCEPT，总面积 `4243.498 µm² (-8.65%)`、真实延时 `6672.91 ps (-7.81%)`）。
+- **Linux `Yosys 0.33` 旧深度口径对比（Phase 23，仅供参考，不约束真实 `delay_ps`）**：`phase23_local` 总面积 `-10.16%`（但真实延时 `+5.55%`）；`phase23_hybrid`（`deepseek-flash`, `44,439` tokens）总面积 `-12.92%`（但真实延时 `+10.28%`）。
+  > 不同 Yosys 版本的综合基线网表存在差异，请以同版本工具链下的前后对比为准。

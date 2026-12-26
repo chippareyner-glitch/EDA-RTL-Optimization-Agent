@@ -39,40 +39,107 @@ def course_optimization_score(area_score, delay_score, token_score, runtime_scor
     )
 
 
+def _has_delay_ps(*items):
+    return all(isinstance(m, dict) and m.get("delay_ps") is not None for m in items)
+
+
 def ppa_cost(metrics, baseline):
-    """Normalized course-weighted PPA cost (0.5 * area_norm + 0.3 * depth_norm)."""
+    """Normalized course-weighted PPA cost (0.5 * area_norm + 0.3 * timing_norm).
+
+    Uses real Liberty critical-path delay (`delay_ps`, from ABC `stime -p`) whenever both
+    `metrics` and `baseline` provide it; falls back to combinational gate-count `depth`.
+    """
     w = scoring_weights
     base_area = max(float(baseline.get("area", 1.0)), 1e-9)
-    base_depth = max(float(baseline.get("depth", 1.0)), 1.0)
     area_ratio = float(metrics["area"]) / base_area if baseline.get("area", 0) > 0 else float(metrics["area"])
-    depth_ratio = float(metrics["depth"]) / base_depth if baseline.get("depth", 0) > 0 else float(metrics["depth"])
-    return round(w.weight_area * area_ratio + w.weight_delay * depth_ratio, 9)
+    if _has_delay_ps(metrics, baseline):
+        base_delay = float(baseline["delay_ps"])
+        if base_delay > 0:
+            timing_ratio = float(metrics["delay_ps"]) / base_delay
+        else:
+            timing_ratio = 0.0 if float(metrics["delay_ps"]) <= 1e-9 else float(metrics["delay_ps"])
+    else:
+        base_depth = max(float(baseline.get("depth", 1.0)), 1.0)
+        timing_ratio = float(metrics["depth"]) / base_depth if baseline.get("depth", 0) > 0 else float(metrics["depth"])
+    return round(w.weight_area * area_ratio + w.weight_delay * timing_ratio, 9)
 
 
 def improves(candidate, best, baseline, max_depth=None):
-    """Check whether candidate strictly improves incumbent under depth & area guardrails.
+    """Check whether candidate strictly improves incumbent under timing & area guardrails.
 
-    1. Depth constraint comes first: never increase depth past `limit`
-       (`baseline["depth"]` by default, or user `--max-depth`). If incumbent
-       still violates `limit`, progress toward `limit` wins.
+    1. Timing constraint comes first:
+       - When `max_depth` is explicitly set, enforce `depth <= max_depth`.
+       - Otherwise, when real Liberty `delay_ps` is available on baseline/best/candidate,
+         never accept `delay_ps` worse than `baseline["delay_ps"]` (TA STA criterion).
+       - Otherwise, fall back to `depth <= baseline["depth"]`.
     2. When `max_depth` is unset, never accept area worse than `baseline["area"]`
-       so every accepted design satisfies non-worsening area AND non-worsening depth.
+       so every accepted design satisfies non-worsening area AND non-worsening timing.
     3. Among feasible designs, rank by course-weighted normalized PPA cost
-       `0.5 * (area / base_area) + 0.3 * (depth / base_depth)`, breaking ties by
-       smaller area then smaller depth.
+       `0.5 * (area / base_area) + 0.3 * (timing / base_timing)`, breaking ties by
+       smaller area, then smaller timing (`delay_ps` if present), then smaller depth.
     """
-    limit = baseline["depth"] if max_depth is None else max_depth
-    cand_over = max(0, candidate["depth"] - limit)
-    best_over = max(0, best["depth"] - limit)
-    if cand_over != best_over:
-        return cand_over < best_over
+    use_delay = (max_depth is None) and _has_delay_ps(candidate, best, baseline)
+    if use_delay:
+        limit_ps = float(baseline["delay_ps"])
+        cand_over = max(0.0, float(candidate["delay_ps"]) - limit_ps - 1e-6)
+        best_over = max(0.0, float(best["delay_ps"]) - limit_ps - 1e-6)
+        if abs(cand_over - best_over) > 1e-9:
+            return cand_over < best_over
+    else:
+        limit = baseline["depth"] if max_depth is None else max_depth
+        cand_over = max(0, candidate["depth"] - limit)
+        best_over = max(0, best["depth"] - limit)
+        if cand_over != best_over:
+            return cand_over < best_over
     if max_depth is None and candidate["area"] > baseline["area"] + 1e-9:
         return False
 
     def rank(m):
-        return (ppa_cost(m, baseline), m["area"], m["depth"])
+        timing = float(m["delay_ps"]) if use_delay else m["depth"]
+        return (ppa_cost(m, baseline), m["area"], timing, m["depth"])
 
     return rank(candidate) < rank(best)
+
+
+def sta_verdict(baseline, final, *, equivalent=True, is_fallback=False):
+    """Evaluate strict TA final acceptance using complete area (incl. FF) + real `delay_ps`."""
+    if is_fallback:
+        return {"accepted": False, "status": "FALLBACK", "reasons": ["baseline_fallback"]}
+    reasons = []
+    if not equivalent:
+        reasons.append("equiv_failed")
+    if float(final["area"]) >= float(baseline["area"]) - 1e-9:
+        reasons.append("area_not_reduced")
+    if _has_delay_ps(baseline, final):
+        if float(final["delay_ps"]) > float(baseline["delay_ps"]) + 1e-6:
+            reasons.append("delay_exceeded")
+    elif int(final["depth"]) > int(baseline["depth"]):
+        reasons.append("depth_exceeded")
+    if not reasons:
+        return {"accepted": True, "status": "ACCEPT", "reasons": []}
+    return {"accepted": False, "status": "REJECT", "reasons": reasons}
+
+
+def demo_verdict(baseline, final, *, equivalent=True, is_fallback=False):
+    """Evaluate strict course Demo acceptance separately from internal PPA ranking.
+
+    Course Demo (`run_demo.sh`) requires:
+    - equivalence check PASS (and not an unmodified baseline fallback),
+    - area strictly smaller than baseline,
+    - depth less than or equal to baseline.
+    """
+    if is_fallback:
+        return {"accepted": False, "status": "FALLBACK", "reasons": ["baseline_fallback"]}
+    reasons = []
+    if not equivalent:
+        reasons.append("equiv_failed")
+    if float(final["area"]) >= float(baseline["area"]) - 1e-9:
+        reasons.append("area_not_reduced")
+    if int(final["depth"]) > int(baseline["depth"]):
+        reasons.append("depth_exceeded")
+    if not reasons:
+        return {"accepted": True, "status": "ACCEPT", "reasons": []}
+    return {"accepted": False, "status": "REJECT", "reasons": reasons}
 
 
 class ElitePool:

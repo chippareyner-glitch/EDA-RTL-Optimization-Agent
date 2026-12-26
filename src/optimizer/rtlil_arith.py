@@ -13,7 +13,7 @@ from pathlib import Path
 import re
 
 from src.tools.yosys_runner import check_top, run_yosys
-from src.utils.verilog_helper import IDENT, interface
+from src.utils.verilog_helper import IDENT, interface, uncomment
 
 
 SEQ_CELL_RE = re.compile(r"\$(?:a?ldff|[as]?dff|dlatch|ff|sr|mem)\w*")
@@ -77,10 +77,11 @@ def _tainted_bits(mod):
 
 
 class PrefixBuilder:
-    """Constructs Sklansky or Brent-Kung parallel-prefix Boolean networks in RTLIL."""
+    """Constructs Sklansky, Brent-Kung, or Kogge-Stone parallel-prefix networks in RTLIL."""
 
-    def __init__(self, mod):
+    def __init__(self, mod, topology="sklansky"):
         self.mod = mod
+        self.topology = topology
         self.bits = count(_max_bit_id(mod) + 1)
         self.ids = count(len(mod["cells"]) + 1)
 
@@ -162,6 +163,10 @@ class PrefixBuilder:
         }
 
     def sklansky_gp(self, g_in, p_in):
+        if self.topology == "brent-kung":
+            return self.brent_kung_gp(g_in, p_in)
+        if self.topology == "kogge-stone":
+            return self.kogge_stone_gp(g_in, p_in)
         n = len(g_in)
         g, p = list(g_in), list(p_in)
         step = 1
@@ -178,8 +183,49 @@ class PrefixBuilder:
             step *= 2
         return g, p
 
+    def brent_kung_gp(self, g_in, p_in):
+        """Bounded-fanout (<=2) Brent-Kung parallel-prefix generate/propagate tree."""
+        n = len(g_in)
+        g, p = list(g_in), list(p_in)
+        step = 1
+        while step < n:
+            ng, np = list(g), list(p)
+            for i in range(2 * step - 1, n, 2 * step):
+                ng[i] = self.OR(g[i], self.AND(p[i], g[i - step]))
+                np[i] = self.AND(p[i], p[i - step])
+            g, p = ng, np
+            step *= 2
+        step //= 2
+        while step >= 1:
+            ng, np = list(g), list(p)
+            for i in range(2 * step - 1, n, 2 * step):
+                if i + step < n:
+                    ng[i + step] = self.OR(g[i + step], self.AND(p[i + step], g[i]))
+                    np[i + step] = self.AND(p[i + step], p[i])
+            g, p = ng, np
+            step //= 2
+        return g, p
+
+    def kogge_stone_gp(self, g_in, p_in):
+        """Minimum-depth, bounded-fanout (<=2) Kogge-Stone parallel-prefix tree."""
+        n = len(g_in)
+        g, p = list(g_in), list(p_in)
+        step = 1
+        while step < n:
+            ng, np = list(g), list(p)
+            for i in range(step, n):
+                ng[i] = self.OR(g[i], self.AND(p[i], g[i - step]))
+                np[i] = self.AND(p[i], p[i - step])
+            g, p = ng, np
+            step *= 2
+        return g, p
+
     def sklansky_and_prefix(self, bits):
-        """Minimum-depth prefix AND: out[i] = &bits[0..i] in ceil(log2(N)) levels."""
+        """Prefix AND: out[i] = &bits[0..i] using configured prefix topology."""
+        if self.topology == "brent-kung":
+            return self.brent_kung_and_prefix(bits)
+        if self.topology == "kogge-stone":
+            return self.kogge_stone_and_prefix(bits)
         n = len(bits)
         cur = list(bits)
         step = 1
@@ -191,6 +237,38 @@ class PrefixBuilder:
                     break
                 for hi in range(lo + 1, min(base + step * 2, n)):
                     nxt[hi] = self.AND(cur[hi], cur[lo])
+            cur = nxt
+            step *= 2
+        return cur
+
+    def brent_kung_and_prefix(self, bits):
+        n = len(bits)
+        cur = list(bits)
+        step = 1
+        while step < n:
+            nxt = list(cur)
+            for i in range(2 * step - 1, n, 2 * step):
+                nxt[i] = self.AND(cur[i], cur[i - step])
+            cur = nxt
+            step *= 2
+        step //= 2
+        while step >= 1:
+            nxt = list(cur)
+            for i in range(2 * step - 1, n, 2 * step):
+                if i + step < n:
+                    nxt[i + step] = self.AND(cur[i + step], cur[i])
+            cur = nxt
+            step //= 2
+        return cur
+
+    def kogge_stone_and_prefix(self, bits):
+        n = len(bits)
+        cur = list(bits)
+        step = 1
+        while step < n:
+            nxt = list(cur)
+            for i in range(step, n):
+                nxt[i] = self.AND(cur[i], cur[i - step])
             cur = nxt
             step *= 2
         return cur
@@ -280,11 +358,11 @@ def apply_addsub_mux_sharing(doc, top, use_sklansky=False):
     return changed
 
 
-def apply_sklansky_arithmetic(doc, top, fuse_cmp_sub=True, replace_adders=True):
-    """Apply Sklansky compare-subtract fusion, carry-in adder fusion, and prefix adders."""
+def apply_sklansky_arithmetic(doc, top, fuse_cmp_sub=True, replace_adders=True, topology="sklansky"):
+    """Apply parallel-prefix compare-subtract fusion, carry-in adder fusion, and prefix adders."""
     mod = doc["modules"][top]
     tainted = _tainted_bits(mod)
-    pb = PrefixBuilder(mod)
+    pb = PrefixBuilder(mod, topology=topology)
     changed = False
 
     # 1. Fuse cascaded (A + B) + cin -> single Sklansky adder with carry-in!
@@ -383,21 +461,45 @@ def apply_sklansky_arithmetic(doc, top, fuse_cmp_sub=True, replace_adders=True):
 
     # 3. Replace remaining wide (>= 8-bit) untainted $add / $sub (and X-masked $pmux->incrementer!)
     if replace_adders:
-        # Detect $pmux with 'x' default A='x' driving a 1-bit wire into $add(word, inc)!
+        # Recursively resolve nested 1-bit $mux/$pmux trees with explicit default A='x'
+        # while strictly tracking validity so 4-state 'x' outputs remain bit-exact.
         pmux_valid = {}
-        for cname, cell in list(mod["cells"].items()):
-            if cell["type"] == "$pmux" and cell["connections"]["A"] == ["x"]:
+        pmux_changed = True
+        while pmux_changed:
+            pmux_changed = False
+            for cname, cell in list(mod["cells"].items()):
+                if cell["type"] not in ("$pmux", "$mux") or cell["connections"]["A"] != ["x"]:
+                    continue
                 y_bits = cell["connections"]["Y"]
+                if len(y_bits) != 1 or y_bits[0] in pmux_valid:
+                    continue
+                b_bits = cell["connections"]["B"]
                 s_bits = cell["connections"]["S"]
-                if len(y_bits) == 1 and all(b not in tainted for b in cell["connections"]["B"] + s_bits):
-                    # Valid iff |S == 1; 2-state value when valid is |(B & S)
-                    terms = [pb.AND(cell["connections"]["B"][k], s_bits[k]) for k in range(len(s_bits))]
-                    val_2s = "0"
-                    valid_or = "0"
-                    for k in range(len(s_bits)):
-                        val_2s = pb.OR(val_2s, terms[k])
-                        valid_or = pb.OR(valid_or, s_bits[k])
-                    pmux_valid[y_bits[0]] = (valid_or, val_2s)
+                if len(b_bits) != len(s_bits) or any(s in tainted or s in ("x", "z") for s in s_bits):
+                    continue
+                valid_terms = []
+                val_terms = []
+                ok = True
+                for bk, sk in zip(b_bits, s_bits):
+                    if bk in pmux_valid:
+                        sub_valid, sub_val = pmux_valid[bk]
+                        valid_terms.append(pb.AND(sk, sub_valid))
+                        val_terms.append(pb.AND(sk, sub_val))
+                    elif bk not in tainted and bk not in ("x", "z"):
+                        valid_terms.append(sk)
+                        val_terms.append(pb.AND(sk, bk))
+                    else:
+                        ok = False
+                        break
+                if not ok:
+                    continue
+                val_2s = "0"
+                valid_or = "0"
+                for vt, val in zip(valid_terms, val_terms):
+                    valid_or = pb.OR(valid_or, vt)
+                    val_2s = pb.OR(val_2s, val)
+                pmux_valid[y_bits[0]] = (valid_or, val_2s)
+                pmux_changed = True
 
         for cname, cell in list(mod["cells"].items()):
             if cname in consumed or cell["type"] not in ("$add", "$sub") or not _is_unsigned(cell):
@@ -591,12 +693,139 @@ def _emit_single_module_with_header(spec, top, internal_name, netlist_verilog):
     return prefix + new_header + body_params + body
 
 
+def _emit_inline_generate_netlist(source, spec, top, internal_name, netlist_verilog):
+    """Wrap a flattened Yosys netlist inside a single `<top>` module with inline `generate if`.
+
+    - Default parameters execute `__eda_opt` directly inside `<top>` (no submodule shell), so
+      non-flattening evaluators (e.g. `run_demo.sh`) read the real chip area and depth (`mods=1`).
+    - Non-default parameter overrides fall through to `__eda_gold` instantiating `<top>__generic`,
+      preserving compilation and functional equivalence across arbitrary parameter values.
+    Returns `None` when safe inline wrapping is not possible (e.g. `inout`, non-numeric defaults,
+    multiple modules in netlist, or identifier collision).
+    """
+    if not spec.parameters or not all(re.fullmatch(r"\d+", v) for _, v in spec.parameters.values()):
+        return None
+    if any(direction == "inout" for direction, _, _ in spec.ports.values()):
+        return None
+    original = f"{top}__generic"
+    if any(re.search(rf"\b{re.escape(n)}\b", source) for n in (original, "__eda_opt", "__eda_gold", "__eda_r_")):
+        return None
+    mod_headers = re.findall(rf"\bmodule\s+({IDENT})\b", uncomment(netlist_verilog))
+    if mod_headers != [internal_name]:
+        return None
+    m_opt = re.search(rf"\bmodule\s+{re.escape(internal_name)}\b[^;]*;(.*)\bendmodule\b", netlist_verilog, re.S)
+    if not m_opt:
+        return None
+
+    prefix = netlist_verilog[: m_opt.start()]
+    opt_body = m_opt.group(1)
+    out_ports = {n for n, (d, _, _) in spec.ports.items() if d == "output"}
+    all_ports = set(spec.ports.keys())
+
+    # Protect `function ... endfunction` blocks before editing port/reg declarations.
+    fn_blocks = []
+
+    def _stash_fn(m):
+        fn_blocks.append(m.group(0))
+        return f"__EDA_FN_BLOCK_{len(fn_blocks) - 1}__"
+
+    opt_body = re.sub(r"\bfunction\b.*?\bendfunction\b", _stash_fn, opt_body, flags=re.S)
+    kept_lines = []
+    renamed_out_regs = set()
+    declared_renamed = set()
+    for ln in opt_body.splitlines():
+        m_or = re.match(
+            rf"^\s*output\s+reg\s+((?:signed\s+)?(?:\[[^]]+\]\s+)?)({IDENT})\s*;", ln
+        )
+        if m_or and m_or.group(2) in out_ports:
+            pname = m_or.group(2)
+            renamed_out_regs.add(pname)
+            declared_renamed.add(pname)
+            kept_lines.append(f"  reg {m_or.group(1)}__eda_r_{pname};")
+            continue
+        if re.match(r"^\s*(?:input|output|inout|parameter|localparam)\b", ln):
+            continue
+        m_wr = re.match(rf"^\s*(wire|reg)\s+(?:signed\s+)?(?:\[[^]]+\]\s+)?({IDENT})(?:\s*=[^;]*)?\s*;", ln)
+        if m_wr and m_wr.group(2) in all_ports:
+            kind, pname = m_wr.group(1), m_wr.group(2)
+            if kind == "reg" and pname in out_ports:
+                renamed_out_regs.add(pname)
+                declared_renamed.add(pname)
+                ln = re.sub(rf"\b{re.escape(pname)}\b", f"__eda_r_{pname}", ln, count=1)
+                kept_lines.append(ln)
+            continue
+        kept_lines.append(ln)
+
+    body = "\n".join(kept_lines)
+    for op in sorted(renamed_out_regs):
+        body = re.sub(rf"(?<!\.)\b{re.escape(op)}\b", f"__eda_r_{op}", body)
+        if op not in declared_renamed:
+            _, shape, dims = spec.ports[op]
+            sh = re.sub(r"\b(?:reg|wire)\b", "", shape).strip()
+            sh = re.sub(r"\bsigned(?=\[|\S)", "signed ", sh)
+            sh = f"{sh} " if sh else ""
+            dm = f" {dims}" if dims else ""
+            body = f"  reg {sh}__eda_r_{op}{dm};\n" + body
+        body += f"\n  assign {op} = __eda_r_{op};"
+    for idx, block in enumerate(fn_blocks):
+        body = body.replace(f"__EDA_FN_BLOCK_{idx}__", block)
+
+    # Rebuild top header with verbatim `#(...)` clause and symbolic port widths (no `reg` keyword
+    # so the dead `__eda_gold` module instantiation remains legal for all output ports).
+    p_match = re.search(r"#\s*\(", spec.header)
+    param_clause = ""
+    if p_match:
+        depth = 0
+        for idx in range(p_match.end() - 1, len(spec.header)):
+            if spec.header[idx] == "(":
+                depth += 1
+            elif spec.header[idx] == ")":
+                depth -= 1
+                if depth == 0:
+                    param_clause = spec.header[p_match.start() : idx + 1] + " "
+                    break
+    port_list = ", ".join(spec.ports.keys())
+    body_params = ""
+    if not p_match and spec.declarations:
+        p_lines = [ln for ln in spec.declarations.splitlines() if re.match(r"^\s*parameter\b", ln)]
+        if p_lines:
+            body_params = "\n".join(p_lines) + "\n"
+    decls = []
+    for pname, (direction, shape, dims) in spec.ports.items():
+        sh = re.sub(r"\b(?:reg|wire)\b", "", shape).strip()
+        sh = re.sub(r"\bsigned(?=\[|\S)", "signed ", sh)
+        sh = f"{sh} " if sh else ""
+        dm = f" {dims}" if dims else ""
+        decls.append(f"  {direction} {sh}{pname}{dm};")
+
+    condition = " && ".join(
+        f"(({n} == {v}) && ($bits({n}) == $bits({v})))"
+        for n, (_, v) in spec.parameters.items()
+    )
+    overrides = ", ".join(f".{n}({n})" for n in spec.parameters)
+    pconns = ", ".join(f".{n}({n})" for n in spec.ports)
+    generic = re.sub(rf"(\bmodule\s+){re.escape(top)}\b", rf"\g<1>{original}", source, count=1)
+    return (
+        f"{prefix}module {top} {param_clause}({port_list});\n"
+        f"{body_params}" + "\n".join(decls) + "\n"
+        f"generate\n  if ({condition}) begin : __eda_opt\n{body}\n"
+        f"  end else begin : __eda_gold\n    {original} #({overrides}) impl ({pconns});\n"
+        f"  end\nendgenerate\nendmodule\n\n{generic}\n"
+    )
+
+
 def _wrap_parameterized_netlist(source, top, internal_name, netlist_verilog):
     from src.config import opt_config
 
     spec = interface(source, top)
-    if not spec.parameters or not opt_config.wrap_param_specialization:
-        # Single-module output by default (reversible via env WRAP_PARAM_SPECIALIZATION=1).
+    if not spec.parameters:
+        return _emit_single_module_with_header(spec, top, internal_name, netlist_verilog)
+    if not opt_config.wrap_param_specialization:
+        # Prefer inline `generate if`: keeps single-module Demo area/depth (`mods=1`) AND
+        # preserves non-default parameter compilation and equivalence via `__eda_gold`.
+        inlined = _emit_inline_generate_netlist(source, spec, top, internal_name, netlist_verilog)
+        if inlined is not None:
+            return inlined
         return _emit_single_module_with_header(spec, top, internal_name, netlist_verilog)
     original = f"{top}__generic"
     if any(re.search(rf"\b{re.escape(n)}\b", source) for n in (internal_name, original)):
@@ -810,6 +1039,126 @@ def _elaborate(source, top, opts, work, cache):
     return doc
 
 
+_EXPLICIT_XZ_RE = re.compile(r"\b\d*'[bBhHdD][0-9a-fA-F_]*[xXzZ]|\bcase[xz]\b")
+
+# Minimal ABC aliases required by `&deepsyn` / `&syn2` / `&syn3` / `&syn4` / `&sopb`
+# when `abc.rc` is absent (e.g. Yosys 0.33).
+ABC_DEEPSYN_RC = (
+    "alias b balance\n"
+    "alias rw rewrite\n"
+    "alias rwz rewrite -z\n"
+    "alias rf refactor\n"
+    "alias rfz refactor -z\n"
+    "alias rs resub\n"
+    'alias resyn2 "b; rw; rf; b; rw; rwz; b; rfz; rwz; b"\n'
+    'alias resyn2rs "b; rs -K 6; rw; rs -K 6 -N 2; rf; rs -K 8; b; rs -K 8 -N 2; '
+    'rw; rs -K 10; rwz; rs -K 10 -N 2; b; rs -K 12; rfz; rs -K 12 -N 2; rwz; b"\n'
+    'alias compress2rs "b -l; rs -K 6 -l; rw -l; rs -K 6 -N 2 -l; rf -l; rs -K 8 -l; '
+    'b -l; rs -K 8 -N 2 -l; rw -l; rs -K 10 -l; rwz -l; rs -K 10 -N 2 -l; '
+    'b -l; rs -K 12 -l; rfz -l; rs -K 12 -N 2 -l; rwz -l; b -l"\n'
+)
+
+XSAFE_RECIPES = {
+    "xsafe-share": "opt -full\nshare -aggressive\nopt -full\nclean",
+    "xsafe-simple-gates": 'techmap\nopt -fast\nabc -g simple -script "+strash; dch; map -B 0.9"\nopt_clean',
+    "xsafe-deepsyn": 'techmap\nopt -fast\nabc -g aig -script "+source abc.rc; &get -n; &st; &deepsyn -I 4 -J 30 -T 2; &put"\nopt_clean',
+    "xsafe-deepsyn-3": 'techmap\nopt -fast\nabc -g aig -script "+source abc.rc; &get -n; &st; &deepsyn -I 6 -J 50 -T 3 -S 3; &put; strash; balance"\nopt_clean',
+    "xsafe-level-aig": 'techmap\nopt -fast\nabc -g aig -script "+strash; rewrite -l; refactor -l; rewrite -z -l; refactor -z -l; rewrite -l"\nopt_clean',
+    "xsafe-dc2-bal-rw": 'techmap\nopt -fast\nabc -g aig -script "+strash; dc2; balance; rewrite -l; balance"\nopt_clean',
+    "xsafe-simple-bal": 'techmap\nopt -fast\nabc -g simple -script "+strash; balance; rewrite -l; refactor -l; balance; dch; map -B 0.0"\nopt_clean',
+    "xsafe-deep-simp": 'techmap\nopt -fast\nabc -g simple -script "+source abc.rc; &get -n; &st; &deepsyn -I 4 -J 30 -T 2 -A 100 -S 2; &put; strash; balance; dch; map -B 0.0"\nopt_clean',
+    "xsafe-gates-bal": 'techmap\nopt -fast\nabc -g gates -script "+strash; balance; rewrite -l; refactor -l; balance"\nopt_clean',
+    "xsafe-aig-rw-rf-bal": 'techmap\nopt -fast\nabc -g aig -script "+strash; rewrite -l; refactor -l; balance; rewrite -z -l; balance"\nopt_clean',
+    "xsafe-mfs2-dc2-dch9": 'techmap\nopt -fast\nabc -g simple -script "+source abc.rc; strash; dc2 -b; if -K 4; mfs2 -W 4 -e -d; lutpack -S 1; strash; balance; dch; map -B 0.9"\nopt_clean',
+    "xsafe-mfs2-dch-b09": 'techmap\nopt -fast\nabc -g simple -script "+source abc.rc; strash; if -K 4; mfs2 -W 4 -e -d; lutpack -S 1; strash; balance; dch; map -B 0.9"\nopt_clean',
+    "xsafe-mfs2-dch0": 'techmap\nopt -fast\nabc -g simple -script "+source abc.rc; strash; if -K 4; mfs2 -W 4 -e -d; lutpack -S 1; strash; balance; dch; map -B 0.0"\nopt_clean',
+    "xsafe-sopb": 'techmap\nopt -fast\nabc -g aig -script "+source abc.rc; &get -n; &st; &sopb -R 0 -C 16; &put; strash; balance"\nopt_clean',
+    "xsafe-sopb-dch": 'techmap\nopt -fast\nabc -g simple -script "+source abc.rc; &get -n; &st; &sopb -R 0 -C 16; &put; strash; balance; dch; map -B 0.0"\nopt_clean',
+    "xsafe-dch-b0": 'techmap\nopt -fast\nabc -g simple -script "+strash; balance; dch; map -B 0.0"\nopt_clean',
+    "xsafe-drwsat": 'techmap\nopt -fast\nabc -g aig -script "+source abc.rc; strash; drwsat -b; balance; rewrite -z -l; balance"\nopt_clean',
+    "xsafe-syn2-a": 'techmap\nopt -fast\nabc -g aig -script "+source abc.rc; &get -n; &st; &syn2 -a; &put; strash; balance"\nopt_clean',
+    "xsafe-syn3-bal": 'techmap\nopt -fast\nabc -g aig -script "+source abc.rc; &get -n; &st; &syn3; &put; strash; balance"\nopt_clean',
+    "xsafe-syn4-bal": 'techmap\nopt -fast\nabc -g aig -script "+source abc.rc; &get -n; &st; &syn4; &put; strash; balance"\nopt_clean',
+}
+
+
+def apply_carry_free_add_zero(doc, top):
+    """Rewrite unsigned (A + B + cin) == 0 / != 0 via Cortadella-Schmookler carry-free check.
+
+    For W-bit unsigned S = (A + B + cin) mod 2^W:
+      S == 0  <==>  for all i in 0..W-1: (A[i] ^ B[i] ^ prev[i]) == 0
+    where prev[0] = cin and prev[i] = A[i-1] | B[i-1]. Avoids full carry propagation before
+    zero-detection reduction trees while preserving exact 2-state semantics.
+    """
+    mod = doc["modules"][top]
+    tainted = _tainted_bits(mod)
+    pb = PrefixBuilder(mod)
+
+    adds_by_out = {}
+    for cname, cell in mod["cells"].items():
+        if cell["type"] == "$add" and _is_unsigned(cell):
+            a, b, y = cell["connections"]["A"], cell["connections"]["B"], cell["connections"]["Y"]
+            if len(y) >= 6 and not any(bit in tainted for bit in a + b):
+                adds_by_out[tuple(y)] = (cname, cell)
+
+    def resolve_sum(vec):
+        t = tuple(vec)
+        if t not in adds_by_out:
+            return None
+        _, c = adds_by_out[t]
+        w = len(t)
+        a = _pad_unsigned(c["connections"]["A"], w)
+        b = _pad_unsigned(c["connections"]["B"], w)
+        for vs, vc in ((a, b), (b, a)):
+            if all(x == "0" for x in vc[1:]) and tuple(vs) in adds_by_out:
+                _, ic = adds_by_out[tuple(vs)]
+                return (
+                    _pad_unsigned(ic["connections"]["A"], w),
+                    _pad_unsigned(ic["connections"]["B"], w),
+                    vc[0],
+                )
+        return a, b, "0"
+
+    changed = False
+    for cname, cell in list(mod["cells"].items()):
+        ctype = cell["type"]
+        conns = cell["connections"]
+        if ctype in ("$eq", "$ne"):
+            a, b = conns["A"], conns["B"]
+            if all(x == "0" for x in b):
+                target, is_zero_eq = a, (ctype == "$eq")
+            elif all(x == "0" for x in a):
+                target, is_zero_eq = b, (ctype == "$eq")
+            else:
+                continue
+        elif ctype in ("$logic_not", "$reduce_or", "$reduce_bool"):
+            target = conns["A"]
+            is_zero_eq = ctype == "$logic_not"
+        else:
+            continue
+
+        info = resolve_sum(target)
+        if info is None:
+            continue
+        a_bits, b_bits, cin = info
+        errs = [
+            pb.XOR(pb.XOR(a_bits[i], b_bits[i]), cin if i == 0 else pb.OR(a_bits[i - 1], b_bits[i - 1]))
+            for i in range(len(target))
+        ]
+        any_nz = pb.new_bit()
+        mod["cells"][f"$cfz_or_{next(pb.ids)}"] = {
+            "hide_name": 1, "type": "$reduce_or",
+            "parameters": {"A_SIGNED": 0, "A_WIDTH": len(errs), "Y_WIDTH": 1},
+            "attributes": {}, "port_directions": {"A": "input", "Y": "output"},
+            "connections": {"A": errs, "Y": [any_nz]},
+        }
+        out_bit = pb.NOT(any_nz) if is_zero_eq else any_nz
+        cy = conns["Y"]
+        pb.assign_bus(cname, [out_bit] + ["0"] * (len(cy) - 1), cy)
+        changed = True
+    return changed
+
+
 def generate_rtlil_candidate(source_for_elab, original_source, top, mode, work_dir, *, elaboration_cache=None):
     """Run an RTLIL arithmetic or X-safe ABC subcircuit recipe and emit wrapped Verilog."""
     top = check_top(top)
@@ -818,9 +1167,49 @@ def generate_rtlil_candidate(source_for_elab, original_source, top, mode, work_d
     (work / "input.v").write_text(source_for_elab, encoding="utf-8")
     internal = f"{top}__mapped"
 
+    abc_deepsyn_rc = ABC_DEEPSYN_RC
+
     if mode == "native-multiplier":
         doc = _elaborate(source_for_elab, top, _KEEP_UNDEFINED, work, elaboration_cache)
         return _native_multiplier(doc, original_source, top)
+
+    if mode == "egglog-eqsat":
+        from src.optimizer.egglog_eqsat import apply_egglog_eqsat
+
+        elab_opts = _KEEP_UNDEFINED if _EXPLICIT_XZ_RE.search(uncomment(source_for_elab)) else "opt -full"
+        doc = _elaborate(source_for_elab, top, elab_opts, work, elaboration_cache)
+        if not apply_egglog_eqsat(doc, top):
+            raise ValueError("No matching word-level structures for egglog-eqsat")
+        (work / "opt.json").write_text(json.dumps(doc), encoding="utf-8")
+        run_yosys(
+            f"read_json opt.json\n{_KEEP_UNDEFINED}\nopt_clean\nrename {top} {internal}\nwrite_verilog -noattr mapped.v",
+            work, name="emit",
+        )
+        netlist = (work / "mapped.v").read_text(encoding="utf-8")
+        return _wrap_parameterized_netlist(original_source, top, internal, netlist)
+
+    if mode == "cfz-deepsyn":
+        elab_opts = _KEEP_UNDEFINED if _EXPLICIT_XZ_RE.search(uncomment(source_for_elab)) else "opt -full"
+        doc = _elaborate(source_for_elab, top, elab_opts, work, elaboration_cache)
+        if not apply_carry_free_add_zero(doc, top):
+            raise ValueError("No matching arithmetic structures for cfz-deepsyn")
+        (work / "abc.rc").write_text(abc_deepsyn_rc, encoding="utf-8")
+        deepsyn_cmd = 'techmap\nopt -fast\nabc -g aig -script "+source abc.rc; &get -n; &st; &deepsyn -I 4 -J 30 -T 2; &put"\nopt_clean'
+        submod = f"{top}__core2s"
+        if partition_2state_subcircuit(doc, top, submod):
+            post = (
+                f"cd {submod}\n{deepsyn_cmd}\ncd ..\n"
+                f"hierarchy -top {top}\nflatten\nopt_expr -keepdc\nopt_merge\nopt_clean"
+            )
+        else:
+            post = f"{_KEEP_UNDEFINED}\n{deepsyn_cmd}"
+        (work / "opt.json").write_text(json.dumps(doc), encoding="utf-8")
+        run_yosys(
+            f"read_json opt.json\n{post}\nrename {top} {internal}\nwrite_verilog -noattr mapped.v",
+            work, name="emit",
+        )
+        netlist = (work / "mapped.v").read_text(encoding="utf-8")
+        return _wrap_parameterized_netlist(original_source, top, internal, netlist)
 
     if mode.startswith("cmp-sub-"):
         from src.optimizer.strategy_executor import NAMED_CMP_SUB_PLANS, execute_cmp_sub_plan
@@ -834,7 +1223,10 @@ def generate_rtlil_candidate(source_for_elab, original_source, top, mode, work_d
         )
         return code
 
-    if mode in ("addsub-mux-share", "hybrid-cmp-sub", "sklansky-arith", "sklansky-level-opt"):
+    if mode in (
+        "addsub-mux-share", "hybrid-cmp-sub", "sklansky-arith",
+        "sklansky-level-opt", "brent-kung-arith", "kogge-stone-arith",
+    ):
         elab_opts = "opt -full" if mode == "addsub-mux-share" else _KEEP_UNDEFINED
         doc = _elaborate(source_for_elab, top, elab_opts, work, elaboration_cache)
         changed = False
@@ -846,8 +1238,12 @@ def generate_rtlil_candidate(source_for_elab, original_source, top, mode, work_d
             changed = apply_hybrid_cmp_sub(doc, top)
         elif mode in ("sklansky-arith", "sklansky-level-opt"):
             c1 = apply_addsub_mux_sharing(doc, top, use_sklansky=True)
-            c2 = apply_sklansky_arithmetic(doc, top, fuse_cmp_sub=True, replace_adders=True)
+            c2 = apply_sklansky_arithmetic(doc, top, fuse_cmp_sub=True, replace_adders=True, topology="sklansky")
             changed = c1 or c2
+        elif mode == "brent-kung-arith":
+            changed = apply_sklansky_arithmetic(doc, top, fuse_cmp_sub=True, replace_adders=True, topology="brent-kung")
+        elif mode == "kogge-stone-arith":
+            changed = apply_sklansky_arithmetic(doc, top, fuse_cmp_sub=True, replace_adders=True, topology="kogge-stone")
         if not changed:
             raise ValueError(f"No matching arithmetic structures for {mode}")
         submod = f"{top}__core2s"
@@ -867,17 +1263,11 @@ def generate_rtlil_candidate(source_for_elab, original_source, top, mode, work_d
         return _wrap_parameterized_netlist(original_source, top, internal, netlist)
 
     # X-safe gate-level subcircuit synthesis (@abc_optimized):
-    recipes = {
-        "xsafe-share": "opt -full\nshare -aggressive\nopt -full\nclean",
-        "xsafe-simple-gates": 'techmap\nopt -fast\nabc -g simple -script "+strash; dch; map -B 0.9"\nopt_clean',
-        "xsafe-deepsyn": 'techmap\nopt -fast\nabc -g aig -script "+&get -n; &st; &deepsyn -I 4 -J 30 -T 2; &put"\nopt_clean',
-        "xsafe-level-aig": 'techmap\nopt -fast\nabc -g aig -script "+strash; rewrite -l; refactor -l; rewrite -z -l; refactor -z -l; rewrite -l"\nopt_clean',
-        "xsafe-dc2-bal-rw": 'techmap\nopt -fast\nabc -g aig -script "+strash; dc2; balance; rewrite -l; balance"\nopt_clean',
-        "xsafe-simple-bal": 'techmap\nopt -fast\nabc -g simple -script "+strash; balance; rewrite -l; refactor -l; balance; dch; map -B 0.0"\nopt_clean',
-        "xsafe-deep-simp": 'techmap\nopt -fast\nabc -g simple -script "+&get -n; &st; &deepsyn -I 4 -J 30 -T 2 -A 100 -S 2; &put; strash; balance; dch; map -B 0.0"\nopt_clean',
-    }
+    recipes = XSAFE_RECIPES
     if mode not in recipes:
         raise ValueError(f"Unknown RTLIL synthesis recipe: {mode}")
+    if "source abc.rc" in recipes[mode]:
+        (work / "abc.rc").write_text(abc_deepsyn_rc, encoding="utf-8")
     doc = _elaborate(source_for_elab, top, _KEEP_UNDEFINED, work, elaboration_cache)
     mod = doc["modules"][top]
     tainted = _tainted_bits(mod)

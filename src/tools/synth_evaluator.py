@@ -16,6 +16,40 @@ from src.tools.yosys_runner import check_top, run_yosys, yosys_path
 class Metrics:
     area: float
     depth: int
+    delay_ps: float | None = None
+
+
+def parse_abc_stime(log_text):
+    """Extract real Liberty timing (ps) and critical-path endpoints from ABC `stime -p`."""
+    info = {
+        "delay_ps": None,
+        "abc_area": None,
+        "abc_gates": None,
+        "wire_load": None,
+        "start_point": None,
+        "end_point": None,
+        "path_stages": [],
+    }
+    matches = list(re.finditer(
+        r'WireLoad\s*=\s*"([^"]*)"\s+Gates\s*=\s*(\d+).*?Area\s*=\s*([0-9.]+).*?Delay\s*=\s*([0-9.]+)\s*ps',
+        log_text,
+    ))
+    if matches:
+        m = matches[-1]
+        info["wire_load"] = m.group(1)
+        info["abc_gates"] = int(m.group(2))
+        info["abc_area"] = float(m.group(3))
+        info["delay_ps"] = float(m.group(4))
+        tail = log_text[m.end() :]
+        sp = re.search(r"Start-point\s*=\s*([^\r\n.]+)", tail)
+        ep = re.search(r"End-point\s*=\s*([^\r\n.]+)", tail)
+        if sp:
+            info["start_point"] = sp.group(1).strip()
+        if ep:
+            info["end_point"] = ep.group(1).strip()
+        stages = re.findall(r"ABC:\s+Path\s+\d+\s+--\s+\d+\s*:\s*\d+\s+\d+\s+(\S+)\s+A\s*=\s*[0-9.]+\s+Df\s*=\s*([0-9.]+)", tail)
+        info["path_stages"] = [f"{cell}({df}ps)" for cell, df in stages[:32]]
+    return info
 
 
 @lru_cache(maxsize=8)
@@ -218,19 +252,31 @@ class SynthEvaluator:
         script = (YOSYS_DIR / "synth.ys").read_text(encoding="utf-8")
         script = script.replace("@TOP@", check_top(top_module)).replace(
             "@RTL@", yosys_path(rtl_path)).replace("@LIB@", yosys_path(self.liberty))
-        run_yosys(script, work, name="synth", timeout=self.timeout, yosys_bin=self.yosys_bin)
+        synth_log = run_yosys(script, work, name="synth", timeout=self.timeout, yosys_bin=self.yosys_bin)
         mapped = json.loads((work / "mapped.json").read_text(encoding="utf-8"))
         module = mapped["modules"][top_module]
         if not any(p["direction"] in {"output", "inout"} for p in module["ports"].values()):
             raise RuntimeError("Top module has no observable outputs.")
         cells = library_cells(self.liberty, self.liberty.stat().st_mtime_ns)
         cp_info = extract_critical_path_info(module, cells)
+        stime = parse_abc_stime(synth_log)
+        delay_ps = stime["delay_ps"]
+        if delay_ps is None and cp_info["comb_cells"] == 0:
+            delay_ps = 0.0
+        cp_info["delay_ps"] = delay_ps
+        cp_info["timing_source"] = "abc_stime" if stime["delay_ps"] is not None else "comb_empty"
+        cp_info["start_point"] = stime["start_point"]
+        cp_info["end_point"] = stime["end_point"]
+        cp_info["abc_gates"] = stime["abc_gates"]
+        cp_info["abc_area"] = stime["abc_area"]
+        if stime["path_stages"]:
+            cp_info["sta_path"] = stime["path_stages"]
         depth = cp_info["depth"]
         (work / "timing_summary.json").write_text(json.dumps(cp_info, indent=2), encoding="utf-8")
         stats = json.loads((work / "area.json").read_text(encoding="utf-8"))
         area = stats["modules"]["\\" + top_module].get("area")
         if area is not None:
-            return Metrics(float(area), depth)
+            return Metrics(float(area), depth, delay_ps=delay_ps)
         if all(c["type"] == "$scopeinfo" for c in module["cells"].values()):
-            return Metrics(0.0, 0)
+            return Metrics(0.0, 0, delay_ps=0.0)
         raise RuntimeError(f"Mapped area missing from {work / 'synth.log'}")

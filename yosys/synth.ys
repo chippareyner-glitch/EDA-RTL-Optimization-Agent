@@ -1,10 +1,12 @@
 # Expanded by SynthEvaluator; both candidates receive exactly the same mapping.
+# Runs `dfflibmap` so FF/latch area is included, and invokes Yosys's default ABC Liberty
+# script plus `stime -p` to capture real Liberty critical-path delay (ps) without extra passes.
 read_verilog -sv @RTL@
 hierarchy -check -top @TOP@
 synth -flatten -top @TOP@ -noabc
 check -assert
 dfflibmap -liberty @LIB@
-abc -liberty @LIB@
+abc -liberty @LIB@ -script "+strash; &get -n; &fraig -x; &put; scorr; dc2; dretime; strash; &get -n; &dch -f; &nf; &put; stime -p"
 clean
 read_liberty -lib @LIB@
 tee -o area.json stat -json -liberty @LIB@ @TOP@

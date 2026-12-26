@@ -17,7 +17,9 @@ def main():
     inputs.add_argument("--public", choices=["all", *map(str, range(1, 9))])
     parser.add_argument("--top")
     parser.add_argument("--tb", type=Path, help="Icarus testbench with __VCD__ and optional __SEED__")
-    parser.add_argument("--backend", choices=["deepseek", "local", "hybrid"], default="local")
+    parser.add_argument("--backend", choices=["deepseek", "local", "hybrid", "agent"], default="local")
+    parser.add_argument("--agent-turns", type=int, default=12,
+                        help="Max tool-calling turns for --backend agent (default: 12)")
     parser.add_argument("--rounds", type=int, default=None)
     parser.add_argument("--model-rounds", type=int, default=2,
                         help="Extra model rounds after the local budget in hybrid mode (default: 2)")
@@ -25,6 +27,12 @@ def main():
                         help="SQLite file for optional cross-design optimization experience")
     parser.add_argument("--no-polish", action="store_true",
                         help="Disable post-model Phase 4 X-safe gate-level refinement")
+    parser.add_argument("--no-planner", action="store_true",
+                        help="Disable compact JSON structure strategy planner in hybrid mode")
+    parser.add_argument("--beam", action="store_true",
+                        help="Enable parallel multi-seed Pareto Beam Search (ABC + optional mockturtle)")
+    parser.add_argument("--no-mockturtle", action="store_true",
+                        help="Disable optional EPFL mockturtle (aigverse) operators inside beam search")
     parser.add_argument("--max-depth", type=int)
     parser.add_argument("--token-limit", type=int, default=64000, help="Per-case model token budget")
     parser.add_argument(
@@ -36,7 +44,7 @@ def main():
     )
     parser.add_argument("--out", type=Path, default=OUTPUT_DIR / "agent")
     args = parser.parse_args()
-    rounds = args.rounds if args.rounds is not None else (5 if args.backend == "deepseek" else 15)
+    rounds = args.rounds if args.rounds is not None else (5 if args.backend == "deepseek" else 24)
     if (rounds < 0 or args.model_rounds < 0 or args.token_limit <= 0
             or (args.max_depth is not None and args.max_depth < 0)):
         parser.error("Invalid iteration count, token budget or depth limit")
@@ -55,6 +63,44 @@ def main():
     ok = True
     for name, rtl, tb in cases:
         try:
+            if args.backend == "agent":
+                from src.optimizer.tool_agent import run_tool_agent_case
+
+                result, directory = run_tool_agent_case(
+                    rtl,
+                    args.out / name,
+                    top=args.top,
+                    tb_path=tb,
+                    max_turns=args.agent_turns,
+                    token_limit=args.token_limit,
+                    max_depth=args.max_depth,
+                    use_mockturtle=not args.no_mockturtle,
+                )
+                row = {
+                    k: result[k]
+                    for k in (
+                        "top",
+                        "mode",
+                        "baseline",
+                        "final",
+                        "delta_area_pct",
+                        "delta_delay_pct",
+                        "selection",
+                        "turns_used",
+                        "tool_calls",
+                        "proved_rules",
+                        "runtime_s",
+                        "prompt_tokens",
+                        "completion_tokens",
+                        "api_attempts",
+                        "status",
+                        "winner_label",
+                    )
+                }
+                row["report"] = (directory / "report.json").relative_to(args.out.resolve()).as_posix()
+                summary.append(row)
+                print(json.dumps(row, ensure_ascii=False))
+                continue
             result, directory = run_case(
                 rtl,
                 args.out / name,
@@ -68,6 +114,9 @@ def main():
                 model_rounds=args.model_rounds,
                 experience_path=args.experience,
                 polish_after_model=not args.no_polish,
+                use_planner=not args.no_planner,
+                beam=args.beam,
+                use_mockturtle=not args.no_mockturtle,
             )
             row = {
                 k: result[k]
@@ -76,6 +125,8 @@ def main():
                     "baseline",
                     "final",
                     "selection",
+                    "sta_verdict",
+                    "demo_verdict",
                     "runtime_s",
                     "prompt_tokens",
                     "completion_tokens",

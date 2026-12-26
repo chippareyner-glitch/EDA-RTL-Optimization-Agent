@@ -121,12 +121,12 @@ def _scan_real_benchmarks(verified_rules):
     return hits
 
 
-def run_discovery(rounds=2, count_per_round=12, out_dir=None, token_limit=24000):
+def run_discovery(rounds=2, count_per_round=12, out_dir=None, token_limit=24000, fresh=False):
     t0 = perf_counter()
     out_dir = Path(out_dir or OUTPUT_DIR / "rule_library_llm")
     out_dir.mkdir(parents=True, exist_ok=True)
     db_path = out_dir / "llm_rules.sqlite3"
-    if db_path.exists():
+    if fresh and db_path.exists():
         db_path.unlink()
     store = RuleStore(db_path)
 
@@ -135,6 +135,10 @@ def run_discovery(rounds=2, count_per_round=12, out_dir=None, token_limit=24000)
         for r in SEED_CANDIDATE_RULES if not r.name.startswith("trap_")
     ]
     seen_pairs = set(KNOWN_SEED_PAIRS)
+    for existing_rule, existing_status in store.load_all_rules():
+        seen_pairs.add((json.dumps(existing_rule.lhs, sort_keys=True), json.dumps(existing_rule.rhs, sort_keys=True)))
+        if existing_status == "verified":
+            known_desc.append(f"{existing_rule.name}: {expr_to_verilog(existing_rule.lhs)} -> {expr_to_verilog(existing_rule.rhs)}")
     client = DeepSeekClient(config=llm_config, token_limit=token_limit)
 
     round_logs = []
@@ -221,8 +225,12 @@ def main():
     parser.add_argument("--count", type=int, default=12)
     parser.add_argument("--token-limit", type=int, default=24000)
     parser.add_argument("--out", type=Path, default=OUTPUT_DIR / "rule_library_llm")
+    parser.add_argument("--fresh", action="store_true", help="Delete existing llm_rules.sqlite3 before discovery")
     args = parser.parse_args()
-    rep = run_discovery(rounds=args.rounds, count_per_round=args.count, out_dir=args.out, token_limit=args.token_limit)
+    rep = run_discovery(
+        rounds=args.rounds, count_per_round=args.count, out_dir=args.out,
+        token_limit=args.token_limit, fresh=args.fresh,
+    )
     print(json.dumps(rep, indent=2, ensure_ascii=False))
 
 

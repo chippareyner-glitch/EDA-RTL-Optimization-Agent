@@ -118,7 +118,10 @@ def interface(source, top):
         add(fields)
     else:
         body_no_fn = re.sub(r"\bfunction\b.*?\bendfunction\b", " ", body, flags=re.S)
-        for decl in re.finditer(rf"\b{PORT}\b[^;]*;", body_no_fn):
+        # Strip Verilog escaped identifiers (e.g. `\_277_$func$input.v:326$2.b`) so
+        # embedded keywords like `input`/`output` inside generated names are ignored.
+        body_no_fn = re.sub(r"\\\S+", " ", body_no_fn)
+        for decl in re.finditer(rf"(?:(?<=^)|(?<=[;\s])){PORT}\b[^;]*;", body_no_fn):
             # Only the top module interface can supply these names.
             declarations.append(decl.group())
             add(split_fields(decl.group()[:-1]))

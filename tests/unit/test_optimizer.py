@@ -30,6 +30,17 @@ class InterfaceTests(unittest.TestCase):
         for altered in (ansi.replace("2:0", "0:2"), ansi.replace("signed", "unsigned"),
                         ansi.replace("a,b", "b,a"), ansi.replace("output", "input")):
             self.assertNotEqual(signature, interface(altered, "x").signature())
+        # Escaped Yosys identifiers containing `input`/`output` substrings must not confuse non-ANSI parsing.
+        escaped = (
+            "module x(a,b,z);\n"
+            "  wire [3:0] \\_277_$func$input.v:326$2.b ;\n"
+            "  input signed [2:0] a,b;\n"
+            "  output z;\n"
+            "  assign \\_277_$func$input.v:326$2.b  = 4'hx;\n"
+            "  assign z = a[0] & b[0];\n"
+            "endmodule\n"
+        )
+        self.assertEqual(signature, interface(escaped, "x").signature())
 
     def test_parameter_default_and_order(self):
         s = "module f #(parameter W = (4+4), K = 2)(input [W-1:0] a, output z); endmodule"
@@ -584,7 +595,8 @@ endmodule
 
         source = "module f(input a, b, output z); assign z = a & b; endmodule\n"
         cmp_cand = "module f(input a, b, output z); wire t = a & b; assign z = t; endmodule\n"
-        polished = "module f(input a, b, output z); assign z = ~(~a | ~b); endmodule\n"
+        fast_polished = "module f(input a, b, output z); wire u = ~a | ~b; assign z = ~u; endmodule\n"
+        deep_polished = "module f(input a, b, output z); assign z = ~(~a | ~b); endmodule\n"
         with tempfile.TemporaryDirectory(dir=OUTPUT_DIR) as tmp:
             root = Path(tmp)
             rtl = root / "f.v"
@@ -592,18 +604,524 @@ endmodule
             with patch("src.workflow.runner.SOURCE_RULES", []), \
                  patch("src.workflow.runner.RTLIL_ARITH_RULES", ["cmp-sub-alt-odd"]), \
                  patch("src.workflow.runner.RTLIL_SYNTH_RULES", []), \
-                 patch("src.workflow.runner.generate_rtlil_candidate", side_effect=[cmp_cand, polished, polished]), \
+                 patch("src.workflow.runner.generate_rtlil_candidate", side_effect=[
+                     cmp_cand, fast_polished, fast_polished, fast_polished, deep_polished, deep_polished, deep_polished,
+                 ]), \
                  patch("src.workflow.runner.FormalChecker.verify", return_value=(True, "proved")), \
                  patch("src.workflow.runner.SynthEvaluator.evaluate", side_effect=[
                      Metrics(100., 10),  # baseline
                      Metrics(108., 8),   # cmp-sub-alt-odd: raw area > base, depth < base -> deferred!
-                     Metrics(88., 9),    # deferred-polish:xsafe-deepsyn wins!
+                     Metrics(94., 9),    # deferred-polish:xsafe-simple-bal improves first
+                     Metrics(88., 9),    # deferred-polish:xsafe-deepsyn wins further!
                  ]):
                 res, _ = run_case(rtl, root / "out", backend="local", rounds=5)
             self.assertEqual({"area": 88., "depth": 9}, res["final"])
             self.assertEqual("verified_candidate", res["selection"])
+            self.assertTrue(any(r["accepted"] and r["source"] == "deferred-polish:xsafe-simple-bal"
+                                for r in res["deferred_polish"]))
             self.assertTrue(any(r["accepted"] and r["source"] == "deferred-polish:xsafe-deepsyn"
                                 for r in res["deferred_polish"]))
+
+    def test_carry_free_add_zero_soundness_and_taint_guard(self):
+        from src.config import OUTPUT_DIR
+        from src.optimizer.rtlil_arith import apply_carry_free_add_zero, generate_rtlil_candidate
+        from src.tools.formal_checker import FormalChecker
+        import json
+
+        rtl_src = """module addz_test(input [7:0] a, input [7:0] b, input cin, output [7:0] s,
+            output eq_z, output ne_z, output log_z, output casc_z);
+            wire [7:0] sum_c = (a + b) + cin;
+            assign s = a + b;
+            assign eq_z = (s == 8'd0);
+            assign ne_z = (s != 8'd0);
+            assign log_z = !s;
+            assign casc_z = (sum_c == 8'd0);
+        endmodule
+        """
+        taint_src = """module addz_taint(input [7:0] a, input sel, output z);
+            wire [7:0] b = sel ? 8'h01 : 8'hxx;
+            wire [7:0] s = a + b;
+            assign z = (s == 8'd0);
+        endmodule
+        """
+        with tempfile.TemporaryDirectory(dir=OUTPUT_DIR) as tmp:
+            root = Path(tmp)
+            gold = root / "gold.v"
+            gold.write_text(rtl_src, encoding="utf-8")
+            cand_code = generate_rtlil_candidate(rtl_src, rtl_src, "addz_test", "cfz-deepsyn", root / "gen")
+            cand = root / "cand.v"
+            cand.write_text(cand_code, encoding="utf-8")
+            ok, msg = FormalChecker().verify(gold, cand, "addz_test", root / "formal")
+            self.assertTrue(ok, msg)
+
+            from src.optimizer.rtlil_arith import _KEEP_UNDEFINED, _elaborate
+            tw = root / "taint"; tw.mkdir()
+            (tw / "input.v").write_text(taint_src, encoding="utf-8")
+            tdoc = _elaborate(taint_src, "addz_taint", _KEEP_UNDEFINED, tw, None)
+            self.assertFalse(apply_carry_free_add_zero(tdoc, "addz_taint"))
+
+    def test_mockturtle_roundtrip_const_po_and_taint_guard(self):
+        from src.config import OUTPUT_DIR
+        from src.optimizer import mockturtle_opt
+        from src.tools.formal_checker import FormalChecker
+
+        if not mockturtle_opt.is_available():
+            self.skipTest("aigverse not installed")
+        rtl_src = """module mt_test(input [3:0] a, input [3:0] b, input sel,
+            output [7:0] y, output [3:0] xout);
+            assign y = {4'b0000, sel ? (a + b) : (a ^ b)};
+            assign xout = sel ? a : 4'bxxxx;
+        endmodule
+        """
+        with tempfile.TemporaryDirectory(dir=OUTPUT_DIR) as tmp:
+            root = Path(tmp)
+            gold = root / "gold.v"
+            gold.write_text(rtl_src, encoding="utf-8")
+            cand_code = mockturtle_opt.generate_mockturtle_candidate(
+                rtl_src, rtl_src, "mt_test", "mt-rw-dc", root / "gen"
+            )
+            cand = root / "cand.v"
+            cand.write_text(cand_code, encoding="utf-8")
+            ok, msg = FormalChecker().verify(gold, cand, "mt_test", root / "formal")
+            self.assertTrue(ok, msg)
+
+    def test_pareto_beam_selects_diverse_elites_and_rejects_bad_eq(self):
+        from src.config import OUTPUT_DIR
+        from src.optimizer.beam_search import run_pareto_beam, select_pareto_beam
+        from src.utils.verilog_helper import interface
+
+        base = {"area": 100.0, "depth": 10, "delay_ps": 1000.0}
+        items = [
+            {"chain": "bal", "metrics": {"area": 90.0, "depth": 8, "delay_ps": 900.0}, "digest": b"1"},
+            {"chain": "area", "metrics": {"area": 80.0, "depth": 10, "delay_ps": 1050.0}, "digest": b"2"},
+            {"chain": "fast", "metrics": {"area": 105.0, "depth": 6, "delay_ps": 700.0}, "digest": b"3"},
+            {"chain": "bad", "metrics": {"area": 110.0, "depth": 11, "delay_ps": 1100.0}, "digest": b"4"},
+        ]
+        beam = select_pareto_beam(items, base, k=3)
+        self.assertEqual({"bal", "area", "fast"}, {b["chain"] for b in beam})
+
+        src = "module m(input [3:0] a, output [3:0] y); assign y = a; endmodule\n"
+        spec = interface(src, "m")
+        call_idx = {"n": 0}
+
+        def fake_gen(seed_elab, orig, top, mode, work_dir, **kw):
+            call_idx["n"] += 1
+            return f"module m(input [3:0] a, output [3:0] y); assign y = a; wire _t{call_idx['n']} = a[0]; endmodule\n"
+
+        def fake_measure(path, folder):
+            txt = Path(path).read_text(encoding="utf-8")
+            if "_t1 " in txt or "_t1;" in txt:
+                return {"area": 70.0, "depth": 5, "delay_ps": 700.0}, None  # best, but fails EQ
+            return {"area": 85.0, "depth": 7, "delay_ps": 850.0}, None      # #2 passes EQ
+
+        def fake_sec(path):
+            txt = Path(path).read_text(encoding="utf-8")
+            return (False, "bad eq") if "_t1" in txt else (True, "ok")
+
+        with tempfile.TemporaryDirectory(dir=OUTPUT_DIR) as tmp, \
+             patch("src.optimizer.beam_search.BEAM_L1_ABC_OPS", ("op1", "op2")), \
+             patch("src.optimizer.beam_search.BEAM_L2_ABC_OPS", ()), \
+             patch("src.optimizer.beam_search.generate_rtlil_candidate", side_effect=fake_gen):
+            winner, recs = run_pareto_beam(
+                [{"label": "base", "elab": src}], src, "m", spec, base, base, Path(tmp),
+                measure_fn=fake_measure, sec_fn=fake_sec, workers=1, use_mockturtle=False,
+            )
+            self.assertIsNotNone(winner)
+            self.assertEqual(85.0, winner["metrics"]["area"])
+            self.assertTrue(any(not r["verified"] for r in recs))
+            self.assertTrue(any(r["accepted"] for r in recs))
+
+    def test_rule_discoverer_preserves_existing_db_unless_fresh(self):
+        from src.config import OUTPUT_DIR
+        from src.optimizer.rule_discoverer import run_discovery
+        from src.optimizer.rule_verifier import RuleStore
+
+        rule1 = (
+            '[{"name":"mul9_add_shift","lhs":{"op":"mul","args":[{"var":"A"},{"const":9}]},'
+            '"rhs":{"op":"add","args":[{"op":"shl","args":[{"var":"A"},{"const":3}]},{"var":"A"}]},'
+            '"signed_modes":[false],"conditions":"test"}]'
+        )
+        rule2 = (
+            '[{"name":"mul7_sub_shift","lhs":{"op":"mul","args":[{"var":"A"},{"const":7}]},'
+            '"rhs":{"op":"sub","args":[{"op":"shl","args":[{"var":"A"},{"const":3}]},{"var":"A"}]},'
+            '"signed_modes":[false],"conditions":"test"}]'
+        )
+        fake_ppa = {"width": 8, "area_before": 30.0, "area_after": 20.0, "depth_before": 6,
+                    "depth_after": 5, "area_delta_pct": -33.33, "depth_delta": -1, "ppa_gain": True}
+        with tempfile.TemporaryDirectory(dir=OUTPUT_DIR) as tmp:
+            out = Path(tmp)
+            mock_client = MagicMock()
+            mock_client.active_model = "mock"
+            mock_client.attempts = 1
+            mock_client.prompt_tokens = 10
+            mock_client.completion_tokens = 10
+            mock_client.generate.side_effect = [rule1, rule1, rule2, rule1]
+            with patch("src.optimizer.rule_discoverer.DeepSeekClient", return_value=mock_client), \
+                 patch("src.optimizer.rule_discoverer.verify_rule_formal", return_value=("verified", "", [])), \
+                 patch("src.optimizer.rule_discoverer.screen_rule_ppa", return_value=fake_ppa), \
+                 patch("src.optimizer.rule_discoverer._scan_real_benchmarks", return_value=[]):
+                run_discovery(rounds=1, count_per_round=1, out_dir=out)
+                # Second incremental run replays rule1 (deduped) and adds rule2; rule1 must survive!
+                rep2 = run_discovery(rounds=1, count_per_round=1, out_dir=out)
+                self.assertEqual(1, rep2["round_logs"][0]["parse_errors"])
+                names = {r.name for r in RuleStore(out / "llm_rules.sqlite3").load_verified_rules(require_ppa_gain=True)}
+                self.assertEqual({"mul9_add_shift"}, names)
+                run_discovery(rounds=1, count_per_round=1, out_dir=out)
+                names_after = {r.name for r in RuleStore(out / "llm_rules.sqlite3").load_verified_rules(require_ppa_gain=True)}
+                self.assertEqual({"mul9_add_shift", "mul7_sub_shift"}, names_after)
+                # --fresh wipes prior DB
+                run_discovery(rounds=1, count_per_round=1, out_dir=out, fresh=True)
+                names_fresh = {r.name for r in RuleStore(out / "llm_rules.sqlite3").load_verified_rules(require_ppa_gain=True)}
+                self.assertEqual({"mul9_add_shift"}, names_fresh)
+
+    def test_demo_verdict_separates_internal_ranking_and_fallbacks(self):
+        from src.utils.report_writer import format_benchmark_markdown
+        from src.workflow.state import demo_verdict
+
+        base = {"area": 100.0, "depth": 10}
+        self.assertEqual(
+            {"accepted": True, "status": "ACCEPT", "reasons": []},
+            demo_verdict(base, {"area": 95.0, "depth": 10}, equivalent=True, is_fallback=False),
+        )
+        # Equal area with lower depth wins internally, but Demo requires strict area reduction.
+        eq_area = demo_verdict(base, {"area": 100.0, "depth": 8}, equivalent=True, is_fallback=False)
+        self.assertFalse(eq_area["accepted"])
+        self.assertEqual(["area_not_reduced"], eq_area["reasons"])
+
+        over_depth = demo_verdict(base, {"area": 80.0, "depth": 11}, equivalent=True, is_fallback=False)
+        self.assertFalse(over_depth["accepted"])
+        self.assertEqual(["depth_exceeded"], over_depth["reasons"])
+
+        bad_equiv = demo_verdict(base, {"area": 80.0, "depth": 9}, equivalent=False, is_fallback=False)
+        self.assertFalse(bad_equiv["accepted"])
+        self.assertEqual(["equiv_failed"], bad_equiv["reasons"])
+
+        fb = demo_verdict(base, base, equivalent=True, is_fallback=True)
+        self.assertEqual({"accepted": False, "status": "FALLBACK", "reasons": ["baseline_fallback"]}, fb)
+
+        md = format_benchmark_markdown([
+            {"case": "c1", "top": "m1", "baseline": base, "final": {"area": 90.0, "depth": 10},
+             "selection": "verified_candidate", "runtime_s": 1.0},
+            {"case": "c2", "top": "m2", "baseline": base, "final": base,
+             "selection": "baseline_fallback", "runtime_s": 1.0},
+            {"case": "c3", "top": "m3", "baseline": base, "final": {"area": 100.0, "depth": 8},
+             "selection": "verified_candidate", "runtime_s": 1.0},
+        ])
+        self.assertIn("Demo Verdict", md)
+        self.assertIn("1/3 ACCEPT", md)
+        self.assertIn("2/3 Improved", md)
+        self.assertIn("FALLBACK (baseline_fallback)", md)
+        self.assertIn("REJECT (area_not_reduced)", md)
+
+    def test_sta_delay_ps_guardrail_and_report_columns(self):
+        from src.utils.report_writer import format_benchmark_markdown
+        from src.workflow.state import improves, ppa_cost, sta_verdict
+
+        base = {"area": 100.0, "depth": 10, "delay_ps": 500.0}
+        # Depth improved (10 -> 8) and area dropped, but real Liberty delay worsened (500 -> 550 ps) -> rejected!
+        slower = {"area": 85.0, "depth": 8, "delay_ps": 550.0}
+        self.assertFalse(improves(slower, base, base))
+        sv_bad = sta_verdict(base, slower, equivalent=True, is_fallback=False)
+        self.assertFalse(sv_bad["accepted"])
+        self.assertEqual(["delay_exceeded"], sv_bad["reasons"])
+
+        faster = {"area": 92.0, "depth": 10, "delay_ps": 460.0}
+        self.assertTrue(improves(faster, base, base))
+        self.assertLess(ppa_cost(faster, base), ppa_cost(base, base))
+        self.assertEqual({"accepted": True, "status": "ACCEPT", "reasons": []}, sta_verdict(base, faster))
+
+        # Explicit `--max-depth` still honors gate-count depth constraint.
+        self.assertTrue(improves(slower, base, base, max_depth=10))
+
+        md = format_benchmark_markdown([
+            {"case": "c1", "top": "m1", "baseline": base, "final": faster,
+             "selection": "verified_candidate", "runtime_s": 1.0},
+            {"case": "c2", "top": "m2", "baseline": base, "final": slower,
+             "selection": "verified_candidate", "runtime_s": 1.0},
+        ])
+        self.assertIn("Base Delay (ps)", md)
+        self.assertIn("STA Verdict", md)
+        self.assertIn("1/2 ACCEPT", md)
+        self.assertIn("REJECT (delay_exceeded)", md)
+
+    def test_brent_kung_and_nested_xmask_prefix_equivalence(self):
+        from src.config import OUTPUT_DIR
+        from src.optimizer.rtlil_arith import generate_rtlil_candidate
+        from src.tools.formal_checker import FormalChecker
+
+        src = """module nx_inc(input [11:0] a, input [1:0] mode, input sel, output [11:0] y);
+  reg inc_inner, inc;
+  always @(*) begin
+    case (mode)
+      2'b00: inc_inner = 1'b0;
+      2'b01: inc_inner = sel;
+      2'b10: inc_inner = 1'b1;
+      default: inc_inner = 1'bx;
+    endcase
+  end
+  always @(*) begin
+    case ({sel, mode[1]})
+      2'b00: inc = 1'b0;
+      2'b10: inc = inc_inner;
+      default: inc = 1'bx;
+    endcase
+  end
+  assign y = a + inc;
+endmodule
+"""
+        with tempfile.TemporaryDirectory(dir=OUTPUT_DIR) as tmp:
+            root = Path(tmp)
+            gold = root / "nx_inc.v"
+            gold.write_text(src, encoding="utf-8")
+            for mode in ("brent-kung-arith", "kogge-stone-arith"):
+                cand_src = generate_rtlil_candidate(src, src, "nx_inc", mode, root / f"gen_{mode}")
+                cand = root / f"{mode}.v"
+                cand.write_text(cand_src, encoding="utf-8")
+                ok, msg = FormalChecker(timeout=20).verify(gold, cand, "nx_inc", root / f"fm_{mode}")
+                self.assertTrue(ok, f"{mode}: {msg}")
+
+    def test_hybrid_planner_integration_and_fallbacks(self):
+        from src.config import OUTPUT_DIR
+        from src.optimizer.llm_client import ModelUnavailable
+        from src.tools.synth_evaluator import Metrics
+        from src.workflow.runner import run_case
+
+        rtl_src = """module cs_h(input [5:0] a, b, c, output [5:0] y);
+  wire [5:0] s1 = (a >= b) ? (a - b) : a;
+  assign y = (s1 > c) ? (s1 - c) : s1;
+endmodule
+"""
+        good_plan = '{"name":"mix_p","rationale":"alt","per_stage":["native","sklansky"],"default_arch":"native","post_recipe":"none"}'
+        bad_plan = 'not valid json at all'
+
+        # Case A: invalid plan, duplicate plan, timeout error, and budget exhaustion all preserve best verified result.
+        with tempfile.TemporaryDirectory(dir=OUTPUT_DIR) as tmp:
+            root = Path(tmp)
+            rtl = root / "cs_h.v"
+            rtl.write_text(rtl_src, encoding="utf-8")
+
+            def _make_client(replies):
+                c = MagicMock()
+                c.active_model = "mock"
+                c.attempts = 0
+                c.prompt_tokens = 0
+                c.completion_tokens = 0
+                c.usage_unknown = False
+                c.config.model = "mock"
+                c.generate.side_effect = replies
+                return c
+
+            with patch("src.workflow.runner.SOURCE_RULES", []), \
+                 patch("src.workflow.runner.RTLIL_ARITH_RULES", []), \
+                 patch("src.workflow.runner.RTLIL_SYNTH_RULES", []), \
+                 patch("src.workflow.runner.DeepSeekClient", return_value=_make_client([
+                     bad_plan, good_plan,
+                     f"```verilog\n{rtl_src}\n```",
+                     f"```verilog\n{rtl_src}\n```",
+                 ])), \
+                 patch("src.workflow.runner.FormalChecker.verify", return_value=(True, "proved")), \
+                 patch("src.workflow.runner.SynthEvaluator.evaluate", side_effect=[
+                     Metrics(100., 10),  # baseline
+                     Metrics(85., 9),    # planner good_plan wins
+                 ]):
+                res, _ = run_case(rtl, root / "out_a", backend="hybrid", rounds=0, model_rounds=3)
+            self.assertEqual({"area": 85., "depth": 9}, res["final"])
+            self.assertEqual(2, res["planner_rounds"])
+            self.assertTrue(any(r["source"] == "planner:mix_p" and r["accepted"] for r in res["rounds"]))
+
+            # Duplicate plan + ModelUnavailable after a verified result preserves the incumbent safely.
+            with patch("src.workflow.runner.SOURCE_RULES", []), \
+                 patch("src.workflow.runner.RTLIL_ARITH_RULES", []), \
+                 patch("src.workflow.runner.RTLIL_SYNTH_RULES", []), \
+                 patch("src.workflow.runner.DeepSeekClient", return_value=_make_client([
+                     good_plan,
+                     good_plan,
+                     ModelUnavailable("Token budget exceeded"),
+                 ])), \
+                 patch("src.workflow.runner.FormalChecker.verify", return_value=(True, "proved")), \
+                 patch("src.workflow.runner.SynthEvaluator.evaluate", side_effect=[
+                     Metrics(100., 10),
+                     Metrics(88., 9),
+                 ]):
+                res_b, _ = run_case(rtl, root / "out_b", backend="hybrid", rounds=0, model_rounds=3)
+            self.assertEqual({"area": 88., "depth": 9}, res_b["final"])
+            self.assertEqual("verified_candidate", res_b["selection"])
+            self.assertIn("Token budget exceeded", res_b["model_status"])
+            self.assertTrue(any("Duplicate strategy plan" in r.get("message", "") for r in res_b["rounds"]))
+
+            # Yosys timeout during planner execution falls back gracefully to baseline.
+            with patch("src.workflow.runner.SOURCE_RULES", []), \
+                 patch("src.workflow.runner.RTLIL_ARITH_RULES", []), \
+                 patch("src.workflow.runner.RTLIL_SYNTH_RULES", []), \
+                 patch("src.workflow.runner.DeepSeekClient", return_value=_make_client([good_plan])), \
+                 patch("src.optimizer.strategy_executor.execute_cmp_sub_plan", side_effect=RuntimeError("timed out")), \
+                 patch("src.workflow.runner.SynthEvaluator.evaluate", return_value=Metrics(100., 10)):
+                res_c, _ = run_case(rtl, root / "out_c", backend="hybrid", rounds=0, model_rounds=1)
+            self.assertEqual("baseline_fallback", res_c["selection"])
+            self.assertEqual("FALLBACK", res_c["demo_verdict"]["status"])
+
+    def test_egglog_eqsat_factoring_constmul_and_taint_guard(self):
+        from src.config import OUTPUT_DIR
+        from src.optimizer import egglog_eqsat
+        from src.optimizer.rtlil_arith import generate_rtlil_candidate
+        from src.tools.formal_checker import FormalChecker
+
+        if not egglog_eqsat.is_available():
+            self.skipTest("egglog is not installed")
+
+        checker = FormalChecker(timeout=30)
+        cases = {
+            "factor": (
+                "module m_fac(input [3:0] a, b, c, output [3:0] y);\n"
+                "  assign y = (a * b) + (a * c);\nendmodule\n",
+                "m_fac",
+            ),
+            "cancel": (
+                "module m_can(input [7:0] a, b, output [7:0] y);\n"
+                "  assign y = (a + b) - b;\nendmodule\n",
+                "m_can",
+            ),
+            "constmul": (
+                "module m_cm(input [7:0] a, output [7:0] y);\n"
+                "  assign y = a * 8'd7;\nendmodule\n",
+                "m_cm",
+            ),
+        }
+        with tempfile.TemporaryDirectory(dir=OUTPUT_DIR) as tmp:
+            root = Path(tmp)
+            for name, (src, top) in cases.items():
+                orig_p = root / f"{name}_orig.v"
+                opt_p = root / f"{name}_opt.v"
+                orig_p.write_text(src, encoding="utf-8")
+                code = generate_rtlil_candidate(src, src, top, "egglog-eqsat", root / f"{name}_gen")
+                opt_p.write_text(code, encoding="utf-8")
+                ok, msg = checker.verify(orig_p, opt_p, top, root / f"{name}_formal")
+                self.assertTrue(ok, f"egglog-eqsat failed formal on {name}: {msg}")
+
+            # Untainted sub-cone feeding a tainted mux output stays 4-state formally equivalent.
+            x_mux_src = (
+                "module m_xmux(input s, input [3:0] a, b, c, output [3:0] y);\n"
+                "  assign y = s ? ((a * b) + (a * c)) : 4'hx;\nendmodule\n"
+            )
+            xm_orig = root / "xm_orig.v"
+            xm_opt = root / "xm_opt.v"
+            xm_orig.write_text(x_mux_src, encoding="utf-8")
+            xm_code = generate_rtlil_candidate(x_mux_src, x_mux_src, "m_xmux", "egglog-eqsat", root / "xm_gen")
+            xm_opt.write_text(xm_code, encoding="utf-8")
+            ok_xm, msg_xm = checker.verify(xm_orig, xm_opt, "m_xmux", root / "xm_formal")
+            self.assertTrue(ok_xm, f"egglog-eqsat failed 4-state formal on tainted-output mux: {msg_xm}")
+
+            # 4-state taint guard: explicit 'x' inside the arithmetic cone must not be rewritten.
+            x_src = (
+                "module m_xz(input s, input [7:0] a, b, c, output [7:0] y);\n"
+                "  assign y = ((s ? a : 8'hxx) * b) + (a * c);\nendmodule\n"
+            )
+            with self.assertRaises(ValueError):
+                generate_rtlil_candidate(x_src, x_src, "m_xz", "egglog-eqsat", root / "xz_gen")
+
+    def test_beam_search_adaptive_sizing(self):
+        from src.config import OUTPUT_DIR
+        from src.optimizer import beam_search
+        from src.utils.verilog_helper import interface
+
+        b_small = beam_search.choose_beam_budget(80)
+        b_med = beam_search.choose_beam_budget(500)
+        b_large = beam_search.choose_beam_budget(1500)
+        self.assertEqual("small", b_small["tier"])
+        self.assertEqual("medium", b_med["tier"])
+        self.assertEqual("large", b_large["tier"])
+        self.assertGreater(b_small["max_l1_seeds"], b_large["max_l1_seeds"])
+        self.assertGreater(b_small["beam_width"], b_large["beam_width"])
+        self.assertNotIn("xsafe-deepsyn", b_small["l1_ops"])
+        self.assertNotIn("xsafe-deepsyn-3", b_small["l1_ops"])
+        self.assertNotIn("xsafe-drwsat", b_small["l1_ops"])
+
+        # Verify large-tier seed cap and L2 repeat-last-op skipping in run_pareto_beam.
+        src = "module toy(input [3:0] a, b, output [3:0] y); assign y = a & b; endmodule\n"
+        spec = interface(src, "toy")
+        seeds = [{"label": f"s{i}", "elab": src} for i in range(6)]
+        calls = []
+
+        def fake_gen(seed_elab, orig_src, top, mode, work):
+            calls.append((seed_elab, mode, Path(work).parent.name))
+            return f"module toy(input [3:0] a, b, output [3:0] y); wire [3:0] w_{len(calls)} = a & b; assign y = w_{len(calls)}; endmodule\n"
+
+        def fake_measure(path, work):
+            return {"area": 10.0, "depth": 2, "delay_ps": 100.0}, {}
+
+        with tempfile.TemporaryDirectory(dir=OUTPUT_DIR) as tmp:
+            with patch.object(beam_search, "generate_rtlil_candidate", side_effect=fake_gen):
+                winner, _ = beam_search.run_pareto_beam(
+                    seeds,
+                    src,
+                    "toy",
+                    spec,
+                    baseline={"area": 2000.0, "depth": 10, "delay_ps": 1000.0},
+                    incumbent_best={"area": 1500.0, "depth": 8, "delay_ps": 800.0},
+                    run_dir=Path(tmp),
+                    measure_fn=fake_measure,
+                    sec_fn=lambda p: (True, "ok"),
+                    use_mockturtle=False,
+                    workers=2,
+                )
+        self.assertIsNotNone(winner)
+        l1_calls = [c for c in calls if c[2].startswith("L1_")]
+        self.assertEqual(b_large["max_l1_seeds"] * len(b_large["l1_ops"]), len(l1_calls))
+        l2_calls = [c for c in calls if c[2].startswith("L2_")]
+        self.assertEqual(b_large["beam_width"] * (len(b_large["l2_ops"]) - 1), len(l2_calls))
+
+    def test_tool_agent_loop_rules_and_rewrite(self):
+        from src.config import OUTPUT_DIR
+        from src.optimizer.tool_agent import run_tool_agent_case
+
+        src = (
+            "module cm_demo(input [7:0] a, output [7:0] y);\n"
+            "  assign y = a * 8'd7;\nendmodule\n"
+        )
+        bad_rw = (
+            "module cm_demo(input [7:0] a, output [7:0] y);\n"
+            "  assign y = a << 3;\nendmodule\n"
+        )
+        good_rw = (
+            "module cm_demo(input [7:0] a, output [7:0] y);\n"
+            "  assign y = (a << 3) - a;\nendmodule\n"
+        )
+        responses = [
+            {"role": "assistant", "content": "", "tool_calls": [
+                {"id": "tc1", "type": "function", "function": {"name": "inspect_design", "arguments": "{}"}},
+            ]},
+            {"role": "assistant", "content": "", "tool_calls": [
+                {"id": "tc2", "type": "function", "function": {"name": "propose_verilog_rewrite", "arguments": json.dumps({"checkpoint_id": "c0", "rationale": "try wrong shift", "verilog_code": bad_rw})}},
+            ]},
+            {"role": "assistant", "content": "", "tool_calls": [
+                {"id": "tc3", "type": "function", "function": {"name": "propose_egglog_rule", "arguments": json.dumps({"checkpoint_id": "c0", "name": "mul_seven_csd", "lhs": {"op": "mul", "args": [{"var": "A"}, {"const": 7}]}, "rhs": {"op": "sub", "args": [{"op": "shl", "args": [{"var": "A"}, {"const": 3}]}, {"var": "A"}]}})}},
+                {"id": "tc4", "type": "function", "function": {"name": "propose_verilog_rewrite", "arguments": json.dumps({"checkpoint_id": "c0", "rationale": "exact shift-sub", "verilog_code": good_rw})}},
+            ]},
+            {"role": "assistant", "content": "", "tool_calls": [
+                {"id": "tc5", "type": "function", "function": {"name": "finish", "arguments": json.dumps({"best_checkpoint_id": "c3", "summary": "Reduced *7 to shift-sub."})}},
+            ]},
+        ]
+        client = MagicMock()
+        client.active_model = "mock-tool-llm"
+        client.prompt_tokens = 100
+        client.completion_tokens = 50
+        client.attempts = 4
+        client.chat_with_tools.side_effect = responses
+
+        with tempfile.TemporaryDirectory(dir=OUTPUT_DIR) as tmp:
+            root = Path(tmp)
+            rtl = root / "cm_demo.v"
+            rtl.write_text(src, encoding="utf-8")
+            report, _ = run_tool_agent_case(rtl, root / "agent_out", max_turns=6, client=client, use_mockturtle=False)
+        self.assertEqual("verified_candidate", report["selection"])
+        self.assertIn("mul_seven_csd", report["proved_rules"])
+        self.assertLess(report["final"]["area"], report["baseline"]["area"])
+        self.assertLess(report["final"]["delay_ps"], report["baseline"]["delay_ps"])
+        # Bad rewrite tc2 must have been rejected by formal verification!
+        tc2_res = report["actions"][1]["result"]
+        self.assertFalse(tc2_res["verified"])
+
+
 
 
 

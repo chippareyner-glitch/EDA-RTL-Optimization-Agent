@@ -444,13 +444,17 @@ NETLIST_RULES = [
 
 RTLIL_ARITH_RULES = [
     "native-multiplier",
+    "egglog-eqsat",
     "addsub-mux-share",
+    "cfz-deepsyn",
     "cmp-sub-alt-odd",
     "cmp-sub-all-sklansky",
     "cmp-sub-all-native",
     "cmp-sub-late-sklansky",
     "sklansky-arith",
     "sklansky-level-opt",
+    "brent-kung-arith",
+    "kogge-stone-arith",
 ]
 
 RTLIL_SYNTH_RULES = [
@@ -461,6 +465,12 @@ RTLIL_SYNTH_RULES = [
     "xsafe-dc2-bal-rw",
     "xsafe-simple-bal",
     "xsafe-deep-simp",
+    "xsafe-gates-bal",
+    "xsafe-aig-rw-rf-bal",
+    "xsafe-mfs2-dc2-dch9",
+    "xsafe-mfs2-dch-b09",
+    "xsafe-sopb-dch",
+    "xsafe-syn3-bal",
 ]
 
 

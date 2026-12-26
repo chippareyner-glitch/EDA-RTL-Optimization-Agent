@@ -18,10 +18,14 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--backend", choices=["local", "deepseek", "hybrid"], default="local")
     parser.add_argument("--rounds", type=int, default=None)
+    parser.add_argument("--beam", action="store_true",
+                        help="Enable parallel multi-seed Pareto Beam Search (ABC + optional mockturtle)")
+    parser.add_argument("--no-mockturtle", action="store_true",
+                        help="Disable optional EPFL mockturtle (aigverse) operators inside beam search")
     parser.add_argument("--out", type=Path, default=OUTPUT_DIR / "rtlscout_benchmark")
     args = parser.parse_args()
 
-    rounds = args.rounds if args.rounds is not None else (5 if args.backend == "deepseek" else 15)
+    rounds = args.rounds if args.rounds is not None else (5 if args.backend == "deepseek" else 24)
     case_root = WORKSPACE_ROOT / "opti_demo_repo" / "opti_demo-main" / "case"
     args.out.mkdir(parents=True, exist_ok=True)
 
@@ -30,13 +34,18 @@ def main():
         name = f"case{idx}"
         rtl = case_root / name / "rtl.v"
         tb = case_root / "tb" / f"{name}_tb.v"
-        result, run_dir = run_case(rtl, args.out / name, tb=tb, backend=args.backend, rounds=rounds)
+        result, run_dir = run_case(
+            rtl, args.out / name, tb=tb, backend=args.backend, rounds=rounds,
+            beam=args.beam, use_mockturtle=not args.no_mockturtle,
+        )
         row = {
             "case": name,
             "top": result["top"],
             "baseline": result["baseline"],
             "final": result["final"],
             "selection": result["selection"],
+            "sta_verdict": result.get("sta_verdict"),
+            "demo_verdict": result.get("demo_verdict"),
             "runtime_s": result["runtime_s"],
             "prompt_tokens": result["prompt_tokens"],
             "completion_tokens": result["completion_tokens"],

@@ -231,6 +231,26 @@ class RuleStore:
             for r in rows
         ]
 
+    def load_all_rules(self):
+        with closing(sqlite3.connect(self.path)) as db:
+            rows = db.execute(
+                "SELECT name, lhs_json, rhs_json, signed_modes, conditions, source, formal_status FROM verified_rules"
+            ).fetchall()
+        return [
+            (
+                RuleSpec(
+                    name=r[0],
+                    lhs=json.loads(r[1]),
+                    rhs=json.loads(r[2]),
+                    signed_modes=tuple(bool(x) for x in json.loads(r[3])),
+                    conditions=r[4],
+                    source=r[5],
+                ),
+                r[6],
+            )
+            for r in rows
+        ]
+
     def summary(self):
         with closing(sqlite3.connect(self.path)) as db:
             rows = db.execute(

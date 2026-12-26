@@ -101,6 +101,8 @@ POST_RECIPE_HINTS = {
     "xsafe-deep-simp": "deepsyn + dch/map -B 0.0 (strong area on deep chains; mixed depth)",
     "xsafe-simple-gates": "dch + map -B 0.9 (area-leaning; may add depth on tight chains)",
     "xsafe-simple-bal": "balanced dch + map -B 0.0 (moderate area/depth)",
+    "xsafe-gates-bal": "delay-balanced gate rewrite/refactor (cuts real delay_ps + area on deep carry/div chains)",
+    "xsafe-aig-rw-rf-bal": "delay-balanced AIG rewrite/refactor (strong real delay_ps recovery)",
     "xsafe-share": "word-level share -aggressive (for repeated muxed ops)",
     "none": "skip ABC post-pass",
 }
@@ -114,21 +116,40 @@ def build_planning_prompt(top, stages, baseline, history, *, best=None, round_id
         for s in stages
     ]
     recipe_lines = [f"  * {k}: {POST_RECIPE_HINTS.get(k, '')}" for k in VALID_POST_RECIPES]
+    has_sta = baseline.get("delay_ps") is not None
+    obj_line = (
+        "Objective: minimize cost = 0.5*(area/base_area) + 0.3*(delay_ps/base_delay_ps) "
+        "subject to delay_ps <= base_delay_ps and area <= base_area (real Liberty ABC stime timing, NOT just gate count!)."
+        if has_sta else
+        "Objective: minimize cost = 0.5*(area/base_area) + 0.3*(depth/base_depth) subject to depth <= base_depth and area <= base_area."
+    )
+    design_line = (
+        f"Design: top={top}, stages={len(stages)}, base_area={baseline['area']:.3f}, "
+        f"base_delay_ps={baseline['delay_ps']:.2f}, base_depth={baseline['depth']}"
+        if has_sta else
+        f"Design: top={top}, stages={len(stages)}, base_area={baseline['area']:.3f}, base_depth={baseline['depth']}"
+    )
     lines = [
         "You are an EDA datapath architect choosing per-stage implementations for an unsigned compare-subtract chain.",
         "Return ONLY one JSON object (no prose outside JSON).",
-        "Objective: minimize cost = 0.5*(area/base_area) + 0.3*(depth/base_depth) subject to depth <= base_depth and area <= base_area.",
+        obj_line,
         "Stage choices:",
         "- native: compact (W+1)-bit borrow subtractor (smallest area, slower ripple borrow; omits $ne when no-neq!).",
-        "- sklansky: fast parallel-prefix borrow subtractor (larger gate tree, cuts critical depth; never uses $ne).",
+        "- sklansky: fast parallel-prefix borrow subtractor (larger gate tree, cuts critical delay_ps/depth; never uses $ne).",
         "- keep: leave original Yosys compare/sub unfused.",
-        "Available post_recipe (choose one; avoid sticking to the same recipe if depth exceeds base_depth!):",
+        "Available post_recipe (choose one; avoid area-only recipes like deepsyn if delay_ps exceeds base_delay_ps!):",
         *recipe_lines,
-        f"Design: top={top}, stages={len(stages)}, base_area={baseline['area']:.3f}, base_depth={baseline['depth']}",
+        design_line,
         "Stages (idx:width,mode,depth_ratio,neq_flag): " + "; ".join(compact_stages),
     ]
     if best:
-        lines.append(f"Current verified best: area={best['area']:.3f}, depth={best['depth']}, cost={best['cost']:.4f}")
+        if has_sta and best.get("delay_ps") is not None:
+            lines.append(
+                f"Current verified best: area={best['area']:.3f}, delay_ps={best['delay_ps']:.2f}, "
+                f"depth={best['depth']}, cost={best['cost']:.4f}"
+            )
+        else:
+            lines.append(f"Current verified best: area={best['area']:.3f}, depth={best['depth']}, cost={best['cost']:.4f}")
     if reference_hint:
         lines.append("Reference benchmark note: " + reference_hint)
     if history:

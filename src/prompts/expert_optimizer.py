@@ -32,8 +32,17 @@ def _detect_pattern_skills(clean_rtl, is_seq):
 
 
 def format_critical_path(critical_path):
-    if not critical_path or not critical_path.get("depth"):
+    if not critical_path or (not critical_path.get("depth") and critical_path.get("delay_ps") is None):
         return ""
+    if critical_path.get("delay_ps") is not None:
+        sta_gates = " -> ".join(critical_path.get("sta_path", [])[:6]) or " -> ".join(critical_path.get("gates", [])[:6])
+        sp = critical_path.get("start_point") or critical_path.get("startpoint")
+        ep = critical_path.get("end_point") or critical_path.get("endpoint")
+        return (
+            f"\nPost-map timing (ABC stime): comb_cells={critical_path.get('comb_cells')}, "
+            f"seq_ffs={critical_path.get('seq_cells')}, delay_ps={critical_path['delay_ps']:.2f}ps, "
+            f"depth={critical_path.get('depth')}, critical_path: {sp} -> [{sta_gates}] -> {ep}."
+        )
     gates = " -> ".join(critical_path.get("gates", [])[:6])
     return (
         f"\nPost-map timing: comb_cells={critical_path.get('comb_cells')}, "
@@ -49,11 +58,19 @@ def build_expert_rtl_prompt(rtl_source, top_module, circuit_type="auto",
     seq = circuit_type == "sequential" or (
         circuit_type == "auto" and bool(re.search(r"\b(posedge|negedge)\b", clean))
     )
-    obj_desc = {
-        "area": "minimum Nangate45 cell area while keeping combinational depth <= baseline",
-        "delay": "minimum combinational logic depth while keeping area <= baseline",
-        "area_and_delay": "joint Nangate45 area (weight 0.5) and combinational depth (weight 0.3) without worsening either",
-    }.get(target_objective, target_objective)
+    has_sta = bool(critical_path and critical_path.get("delay_ps") is not None)
+    if has_sta:
+        obj_desc = {
+            "area": "minimum full Nangate45 cell area (including FFs) while keeping real critical-path delay_ps <= baseline",
+            "delay": "minimum real critical-path delay_ps (ABC stime Liberty timing, avoiding slow/high-fanout gates) while keeping area <= baseline",
+            "area_and_delay": "joint full Nangate45 area incl. FFs (weight 0.5) and real Liberty critical-path delay_ps (weight 0.3) without worsening either",
+        }.get(target_objective, target_objective)
+    else:
+        obj_desc = {
+            "area": "minimum Nangate45 cell area while keeping combinational depth <= baseline",
+            "delay": "minimum combinational logic depth while keeping area <= baseline",
+            "area_and_delay": "joint Nangate45 area (weight 0.5) and combinational depth (weight 0.3) without worsening either",
+        }.get(target_objective, target_objective)
 
     skills = _detect_pattern_skills(clean, seq)
     cp_line = format_critical_path(critical_path)
