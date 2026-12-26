@@ -636,7 +636,7 @@ def _emit_single_module_with_header(spec, top, internal_name, netlist_verilog):
         return re.sub(rf"(\bmodule\s+){re.escape(internal_name)}\b", rf"\g<1>{top}", netlist_verilog, count=1)
     prefix = netlist_verilog[: m_head.start()]
     rest = netlist_verilog[m_head.end() :]
-    if not spec.parameters:
+    if not spec.parameters and not any("signed" in shape for _, shape, _ in spec.ports.values()):
         return prefix + m_head.group(0).replace(f"module {internal_name}", f"module {top}", 1) + rest
 
     # Extract original `#(...)` parameter clause verbatim to preserve names, order, and defaults.
@@ -1082,6 +1082,160 @@ XSAFE_RECIPES = {
 }
 
 
+def apply_speculative_late_inc(doc, top):
+    """Rewrite unsigned `A + cin` (1-bit non-const carry-in) into `cin ? (A + 1) : A`.
+
+    Moves a late-arriving 1-bit control/rounding signal out of bit 0 of a wide carry chain
+    onto a single trailing 2:1 mux stage while computing `A + 1` in parallel.
+
+    Also handles the general 4-state `$pmux` default-'x' case (`A=['x']`, 2-state `B` arms,
+    select bus `S`): splits out `valid = |S` and a 2-state `cin_2s` (default `'0'`), computes
+    `res_2s = cin_2s ? (A + 1) : A`, and emits `Y = valid ? res_2s : {w{1'bx}}` — strictly
+    preserving 4-state `'x'` output on every invalid/default mode!
+    """
+    mod = doc["modules"][top]
+    tainted = _tainted_bits(mod)
+    pb = PrefixBuilder(mod)
+    drivers = {}
+    for cname, cell in mod["cells"].items():
+        pdirs = cell.get("port_directions", {})
+        for port, bits in cell.get("connections", {}).items():
+            if pdirs.get(port) == "output":
+                for b in bits:
+                    if isinstance(b, int):
+                        drivers[b] = (cname, cell)
+
+    def _split_default_x_bit(bit, seen=frozenset()):
+        """Recursively split a 1-bit `$mux`/`$pmux` default-'x' cone into `(val_2s, valid)`.
+
+        Strictly preserves 4-state `'x'` equivalence: the returned `valid` is 1 iff the
+        original cone evaluates to a definite 2-state value, in which case `val_2s` matches it.
+        """
+        if bit in ("0", "1"):
+            return bit, "1"
+        if bit in ("x", "z") or not isinstance(bit, int) or bit in seen:
+            return None
+        if bit not in tainted:
+            return bit, "1"
+        info = drivers.get(bit)
+        if not info:
+            return None
+        _, pc = info
+        if pc["type"] not in ("$mux", "$pmux"):
+            return None
+        conns = pc["connections"]
+        pa_bits = conns.get("A", [])
+        pb_bits = conns.get("B", [])
+        ps_bits = conns.get("S", [])
+        py_bits = conns.get("Y", [])
+        if len(py_bits) != 1 or pa_bits != ["x"] or not ps_bits or len(pb_bits) != len(ps_bits):
+            return None
+        if any(s in ("x", "z") or (isinstance(s, int) and s in tainted) for s in ps_bits):
+            return None
+        next_seen = seen | {bit}
+        b_2s_list = []
+        arm_valids = []
+        for s_bit, b_bit in zip(ps_bits, pb_bits):
+            sub = _split_default_x_bit(b_bit, next_seen)
+            if sub is None:
+                return None
+            b2s, bv = sub
+            b_2s_list.append(b2s)
+            arm_valids.append(s_bit if bv == "1" else pb.AND(s_bit, bv))
+        valid = arm_valids[0]
+        for av in arm_valids[1:]:
+            valid = pb.OR(valid, av)
+        val_2s = pb.new_bit()
+        if pc["type"] == "$mux":
+            mod["cells"][f"$specinc_c2s_{next(pb.ids)}"] = {
+                "hide_name": 1,
+                "type": "$mux",
+                "parameters": {"WIDTH": 1},
+                "attributes": {},
+                "port_directions": {"A": "input", "B": "input", "S": "input", "Y": "output"},
+                "connections": {"A": ["0"], "B": b_2s_list, "S": list(ps_bits), "Y": [val_2s]},
+            }
+        else:
+            mod["cells"][f"$specinc_c2s_{next(pb.ids)}"] = {
+                "hide_name": 1,
+                "type": "$pmux",
+                "parameters": dict(pc["parameters"]),
+                "attributes": {},
+                "port_directions": {"A": "input", "B": "input", "S": "input", "Y": "output"},
+                "connections": {"A": ["0"], "B": b_2s_list, "S": list(ps_bits), "Y": [val_2s]},
+            }
+        return val_2s, valid
+
+    changed = False
+    for cname, cell in list(mod["cells"].items()):
+        if cell["type"] != "$add" or not _is_unsigned(cell):
+            continue
+        conns = cell["connections"]
+        a, b, y = conns.get("A", []), conns.get("B", []), conns.get("Y", [])
+        w = len(y)
+        if w < 6:
+            continue
+        pa, pb_in = _pad_unsigned(a, w), _pad_unsigned(b, w)
+        match = None
+        for vec_data, vec_cin in ((pa, pb_in), (pb_in, pa)):
+            if (
+                all(bit == "0" for bit in vec_cin[1:])
+                and isinstance(vec_cin[0], int)
+                and not all(bit in ("0", "1") for bit in vec_data)
+                and not any(bit in ("x", "z") or (isinstance(bit, int) and bit in tainted) for bit in vec_data)
+            ):
+                cin_bit = vec_cin[0]
+                if cin_bit in tainted:
+                    split = _split_default_x_bit(cin_bit)
+                    if split is not None:
+                        match = (vec_data, split[0], split[1])
+                else:
+                    match = (vec_data, cin_bit, None)
+                break
+        if match is None:
+            continue
+        data_bits, cin_2s, valid_bit = match
+        inc_bits = [pb.new_bit() for _ in range(w)]
+        one_bits = ["1"] + ["0"] * (w - 1)
+        mod["cells"][f"$specinc_add_{next(pb.ids)}"] = {
+            "hide_name": 1,
+            "type": "$add",
+            "parameters": {"A_SIGNED": 0, "B_SIGNED": 0, "A_WIDTH": w, "B_WIDTH": w, "Y_WIDTH": w},
+            "attributes": {},
+            "port_directions": {"A": "input", "B": "input", "Y": "output"},
+            "connections": {"A": list(data_bits), "B": one_bits, "Y": inc_bits},
+        }
+        if valid_bit is None:
+            mod["cells"][cname] = {
+                "hide_name": 1,
+                "type": "$mux",
+                "parameters": {"WIDTH": w},
+                "attributes": {},
+                "port_directions": {"A": "input", "B": "input", "S": "input", "Y": "output"},
+                "connections": {"A": list(data_bits), "B": inc_bits, "S": [cin_2s], "Y": list(y)},
+            }
+        else:
+            res_2s = [pb.new_bit() for _ in range(w)]
+            mod["cells"][f"$specinc_mux_{next(pb.ids)}"] = {
+                "hide_name": 1,
+                "type": "$mux",
+                "parameters": {"WIDTH": w},
+                "attributes": {},
+                "port_directions": {"A": "input", "B": "input", "S": "input", "Y": "output"},
+                "connections": {"A": list(data_bits), "B": inc_bits, "S": [cin_2s], "Y": res_2s},
+            }
+            mod["cells"][cname] = {
+                "hide_name": 1,
+                "type": "$mux",
+                "parameters": {"WIDTH": w},
+                "attributes": {},
+                "port_directions": {"A": "input", "B": "input", "S": "input", "Y": "output"},
+                "connections": {"A": ["x"] * w, "B": res_2s, "S": [valid_bit], "Y": list(y)},
+            }
+        changed = True
+    return changed
+
+
 def apply_carry_free_add_zero(doc, top):
     """Rewrite unsigned (A + B + cin) == 0 / != 0 via Cortadella-Schmookler carry-free check.
 
@@ -1183,6 +1337,18 @@ def generate_rtlil_candidate(source_for_elab, original_source, top, mode, work_d
         (work / "opt.json").write_text(json.dumps(doc), encoding="utf-8")
         run_yosys(
             f"read_json opt.json\n{_KEEP_UNDEFINED}\nopt_clean\nrename {top} {internal}\nwrite_verilog -noattr mapped.v",
+            work, name="emit",
+        )
+        netlist = (work / "mapped.v").read_text(encoding="utf-8")
+        return _wrap_parameterized_netlist(original_source, top, internal, netlist)
+
+    if mode == "speculative-late-inc":
+        doc = _elaborate(source_for_elab, top, _KEEP_UNDEFINED, work, elaboration_cache)
+        if not apply_speculative_late_inc(doc, top):
+            raise ValueError("No matching late-carry-in incrementers for speculative-late-inc")
+        (work / "opt.json").write_text(json.dumps(doc), encoding="utf-8")
+        run_yosys(
+            f"read_json opt.json\n{_KEEP_UNDEFINED}\nrename {top} {internal}\nwrite_verilog -noattr mapped.v",
             work, name="emit",
         )
         netlist = (work / "mapped.v").read_text(encoding="utf-8")

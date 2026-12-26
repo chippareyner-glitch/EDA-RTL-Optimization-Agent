@@ -27,7 +27,12 @@ from time import perf_counter
 
 from src.optimizer import beam_search, mockturtle_opt
 from src.optimizer.llm_client import DeepSeekClient, ModelUnavailable
-from src.optimizer.local_rules import RTLIL_ARITH_RULES, RTLIL_SYNTH_RULES, keep_other_configurations
+from src.optimizer.local_rules import (
+    RTLIL_ARITH_RULES,
+    RTLIL_SYNTH_RULES,
+    keep_other_configurations,
+    source_candidates,
+)
 from src.optimizer.rule_dsl import RuleSpec, apply_rule_to_verilog, validate_rule_spec
 from src.optimizer.rule_verifier import verify_rule_formal
 from src.optimizer.rtlil_arith import ABC_DEEPSYN_RC, XSAFE_RECIPES, generate_rtlil_candidate
@@ -337,6 +342,7 @@ def run_tool_agent_case(
     use_mockturtle: bool = True,
     reasoning_effort: str = "low",
     max_output_tokens: int = 8192,
+    preload_phase1_seeds: bool = True,
     client=None,
 ) -> tuple[dict, Path]:
     """Run the autonomous tool-calling RTL optimization agent on one design."""
@@ -448,6 +454,24 @@ def run_tool_agent_case(
     struct_summary = analyze_rtl_file(gold_path, top=top)
     action_log: list[dict] = []
     proved_rules: list[str] = []
+
+    # Optional zero-token Phase 1 preload so the agent starts from strong deterministic source seeds.
+    if preload_phase1_seeds:
+        for p1_idx, (p1_label, p1_raw) in enumerate(source_candidates(source, top), start=1):
+            try:
+                p1_code = keep_other_configurations(source, p1_raw, top) if spec.parameters else p1_raw
+                p1_sha = hashlib.sha256(uncomment(p1_code).strip().encode()).digest()
+                if p1_sha in seen_sha:
+                    continue
+                p1_cp = _new_cp(f"phase1:{p1_label}", "c0", p1_code, out / f"preload_{p1_idx:02d}_{p1_label}", auto_verify=False)
+                if improves(p1_cp["metrics"], checkpoints[best_id]["metrics"], base_metrics, max_depth):
+                    ok_p1, msg_p1 = _sec(p1_cp["path"])
+                    p1_cp["verified"] = ok_p1
+                    p1_cp["verify_msg"] = msg_p1
+                    if ok_p1:
+                        best_id = p1_cp["id"]
+            except (OSError, RuntimeError, ValueError):
+                continue
 
     def _dispatch_tool(name: str, args: dict) -> tuple[dict, bool]:
         nonlocal best_id
@@ -675,8 +699,16 @@ def run_tool_agent_case(
     if client is None:
         client = DeepSeekClient(token_limit=token_limit)
 
+    preloaded_note = ""
+    if len(checkpoints) > 1:
+        preloaded_summary = ", ".join(
+            f"{cid}={cp['label']}(v={cp['verified']},A={cp['metrics']['area']:.1f},D={cp['metrics'].get('delay_ps')})"
+            for cid, cp in list(checkpoints.items())[1:5]
+        )
+        preloaded_note = f" Preloaded Phase 1 seeds: {preloaded_summary}."
     user_init = (
-        f"Optimize module `{top}` (baseline: {json.dumps(_fmt_metrics(base_metrics, base_metrics))}). "
+        f"Optimize module `{top}` (baseline: {json.dumps(_fmt_metrics(base_metrics, base_metrics))})."
+        f"{preloaded_note} "
         f"You have up to {max_turns} turns and {token_limit} tokens. "
         "Inspect the design first, make decisive high-leverage optimizations (tools + bold structural rewrites where warranted), "
         "polish with `run_pareto_beam`, verify your winner, and call `finish`."

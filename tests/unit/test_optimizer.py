@@ -1148,6 +1148,76 @@ endmodule
         rw_args = json.loads(msgs[2]["tool_calls"][0]["function"]["arguments"])
         self.assertIn("compacted", rw_args["verilog_code"])
 
+    def test_speculative_late_inc_and_egglog_signed_widening(self):
+        from src.config import OUTPUT_DIR
+        from src.optimizer import egglog_eqsat
+        from src.optimizer.rtlil_arith import generate_rtlil_candidate
+        from src.tools.formal_checker import FormalChecker
+
+        checker = FormalChecker(timeout=30)
+        with tempfile.TemporaryDirectory(dir=OUTPUT_DIR) as tmp:
+            root = Path(tmp)
+            # 1. Speculative late carry-in incrementer + taint guard
+            inc_src = (
+                "module m_linc(input [15:0] a, input c, output [15:0] y);\n"
+                "  assign y = a + {15'd0, c};\nendmodule\n"
+            )
+            inc_orig = root / "linc_orig.v"
+            inc_opt = root / "linc_opt.v"
+            inc_orig.write_text(inc_src, encoding="utf-8")
+            inc_code = generate_rtlil_candidate(inc_src, inc_src, "m_linc", "speculative-late-inc", root / "linc_gen")
+            inc_opt.write_text(inc_code, encoding="utf-8")
+            ok_inc, msg_inc = checker.verify(inc_orig, inc_opt, "m_linc", root / "linc_formal")
+            self.assertTrue(ok_inc, f"speculative-late-inc failed formal: {msg_inc}")
+
+            # 1b. Recursive $pmux default-'x' late carry-in split must preserve 4-state 'x'.
+            pmux_src = (
+                "module m_pmux_inc(input [7:0] a, input [1:0] mode, input c0, c1, output reg [7:0] y);\n"
+                "  reg ru;\n"
+                "  always @(*) begin\n"
+                "    case (mode)\n"
+                "      2'b00: ru = c0;\n"
+                "      2'b01: ru = c1;\n"
+                "      default: ru = 1'bx;\n"
+                "    endcase\n"
+                "    y = a + {7'd0, ru};\n"
+                "  end\nendmodule\n"
+            )
+            pm_orig = root / "pm_orig.v"
+            pm_opt = root / "pm_opt.v"
+            pm_orig.write_text(pmux_src, encoding="utf-8")
+            pm_code = generate_rtlil_candidate(pmux_src, pmux_src, "m_pmux_inc", "speculative-late-inc", root / "pm_gen")
+            pm_opt.write_text(pm_code, encoding="utf-8")
+            ok_pm, msg_pm = checker.verify(pm_orig, pm_opt, "m_pmux_inc", root / "pm_formal")
+            self.assertTrue(ok_pm, f"speculative-late-inc default-'x' pmux failed formal: {msg_pm}")
+
+            # 2. Signed + widening egglog-eqsat (a,b,c are 4-bit signed, y is 8-bit signed)
+            if egglog_eqsat.is_available():
+                sw_src = (
+                    "module m_sw(input signed [3:0] a, b, c, output signed [7:0] y);\n"
+                    "  assign y = (a * b) + (a * c);\nendmodule\n"
+                )
+                sw_orig = root / "sw_orig.v"
+                sw_opt = root / "sw_opt.v"
+                sw_orig.write_text(sw_src, encoding="utf-8")
+                sw_code = generate_rtlil_candidate(sw_src, sw_src, "m_sw", "egglog-eqsat", root / "sw_gen")
+                sw_opt.write_text(sw_code, encoding="utf-8")
+                ok_sw, msg_sw = checker.verify(sw_orig, sw_opt, "m_sw", root / "sw_formal")
+                self.assertTrue(ok_sw, f"egglog-eqsat signed/widening failed formal: {msg_sw}")
+                # Signed *11 shift-add rule
+                s11_src = (
+                    "module m_s11(input signed [7:0] a, output signed [7:0] y);\n"
+                    "  assign y = a * 8'sd11;\nendmodule\n"
+                )
+                s11_orig = root / "s11_orig.v"
+                s11_opt = root / "s11_opt.v"
+                s11_orig.write_text(s11_src, encoding="utf-8")
+                s11_code = generate_rtlil_candidate(s11_src, s11_src, "m_s11", "egglog-eqsat", root / "s11_gen")
+                s11_opt.write_text(s11_code, encoding="utf-8")
+                ok_s11, msg_s11 = checker.verify(s11_orig, s11_opt, "m_s11", root / "s11_formal")
+                self.assertTrue(ok_s11, f"egglog-eqsat signed *11 failed formal: {msg_s11}")
+
+
 
 
 

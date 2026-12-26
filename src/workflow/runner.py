@@ -897,9 +897,9 @@ def run_case(rtl, out, *, top=None, tb=None, backend="local", rounds=10,
             ctx["beam_seeds"],
             key=lambda x: (ppa_cost(x["metrics"], state["baseline"]), x["metrics"]["area"]),
         )
-        # Ensure we include both lowest-cost and notable arithmetic families (cmp-sub / kogge-stone / cfz / sklansky).
+        # Ensure we include both lowest-cost and notable arithmetic families (cmp-sub / kogge-stone / cfz / spec-inc / sklansky).
         for item in arith_sorted:
-            if item["label"].startswith(("cfz-", "cmp-sub-all-sklansky", "cmp-sub-alt-odd", "kogge-stone-", "sklansky-level-opt")):
+            if item["label"].startswith(("speculative-late-inc", "cfz-", "cmp-sub-all-sklansky", "cmp-sub-alt-odd", "kogge-stone-", "sklansky-level-opt")):
                 _add_beam_seed(item["label"], item["elab"], item["metrics"])
         for item in arith_sorted:
             _add_beam_seed(item["label"], item["elab"], item["metrics"])
