@@ -963,58 +963,100 @@ def _native_multiplier(doc, source, top):
         else:
             adders[tuple(conns["Y"])] = (conns["A"], conns["B"])
 
-    if tuple(y) not in adders or len(partial_bits) < len(a) * len(b):
-        raise ValueError(no_match)
-    remaining = {
-        (frozenset((av, bv)), i + j)
-        for i, av in enumerate(a)
-        for j, bv in enumerate(b)
-    }
-    visited = set()
+    def _emit_native_mul():
+        spec = interface(source, top)
+        # A zero operand masks every unknown partial-product bit, even if the other has X/Z.
+        # Otherwise any X/Z makes at least one term unknown and the full-width sum is X.
+        assign = f"assign {output} = ((|{left}) && (|{right})) ? ({left} * {right}) : {len(y)}'d0;"
+        module = f"{spec.header}\n{spec.declarations}\n{assign}\nendmodule\n"
+        if not spec.parameters:
+            return module
+        internal = f"{top}__mapped"
+        specialized = re.sub(rf"(\bmodule\s+){re.escape(top)}\b", rf"\g<1>{internal}", module, count=1)
+        return _wrap_parameterized_netlist(source, top, internal, specialized)
 
-    def collect(bits, offset):
-        """Consume weighted terms and bound the unsigned sum before any truncation."""
-        positions = [i for i, bit in enumerate(bits) if bit != "0"]
-        if not positions:
-            return 0
-        low, high = positions[0], positions[-1]
-        word = tuple(bits[low:high + 1])
-        if word in adders:
-            if word in visited:
-                raise ValueError(no_match)
-            visited.add(word)
-            aa, bb = adders[word]
-            bound = collect(aa, offset + low) + collect(bb, offset + low)
-            if bound.bit_length() > len(word):
-                raise ValueError(no_match)
-            return bound << low
+    def _matches_mul_exhaustive():
+        # General architecture-agnostic fallback (matches ripple, CSA, Wallace, Booth, etc.)
+        # strictly proved over all 2^(|a|+|b|) 2-state inputs when no X/Z or seq cells exist.
+        if (
+            len(a) < 3 or len(b) < 3 or len(a) + len(b) > 16
+            or _EXPLICIT_XZ_RE.search(uncomment(source))
+            or any(SEQ_CELL_RE.fullmatch(c["type"]) for c in mod["cells"].values())
+        ):
+            return False
+        from src.tools.formal_checker import eval_2state_module_exhaustive
+        import tempfile
 
-        bound = 0
-        for i in positions:
-            term = (partial_bits.get(bits[i]), offset + i)
-            if term not in remaining:
-                raise ValueError(no_match)
-            remaining.remove(term)
-            bound += 1 << i
-        return bound
+        try:
+            with tempfile.TemporaryDirectory() as td:
+                tp = Path(td)
+                (tp / "ir.json").write_text(json.dumps(doc), encoding="utf-8")
+                run_yosys("read_json ir.json\nflatten\ntechmap\nopt -fast\nwrite_json mapped.json\n", tp, name="mulchk", timeout=10)
+                mapped_mod = json.loads((tp / "mapped.json").read_text(encoding="utf-8"))["modules"][top]
+                res = eval_2state_module_exhaustive(mapped_mod, max_inputs=16)
+                if res is None:
+                    return False
+                in_order, out_map = res
+                y_masks = out_map.get(output)
+                if not y_masks or len(y_masks) != len(y):
+                    return False
+                # Compare bit-parallel truth table against native `a * b` (takes ~10 ms for 8x8!).
+                ref_v = f"module __mul_ref(input [{len(a)-1}:0] {left}, input [{len(b)-1}:0] {right}, output [{len(y)-1}:0] {output}); assign {output} = {left} * {right}; endmodule\n"
+                (tp / "ref.v").write_text(ref_v, encoding="utf-8")
+                run_yosys("read_verilog ref.v\nprep -top __mul_ref\nflatten\ntechmap\nopt -fast\nwrite_json ref.json\n", tp, name="mulref", timeout=10)
+                ref_mod = json.loads((tp / "ref.json").read_text(encoding="utf-8"))["modules"]["__mul_ref"]
+            ref_res = eval_2state_module_exhaustive(ref_mod, max_inputs=16)
+            if ref_res is None or ref_res[0] != in_order:
+                return False
+            return ref_res[1].get(output) == y_masks
+        except Exception:
+            return False
 
     try:
-        collect(y, 0)
-    except RecursionError as exc:
-        raise ValueError(no_match) from exc
-    if remaining:
-        raise ValueError(no_match)
+        if tuple(y) not in adders or len(partial_bits) < len(a) * len(b):
+            raise ValueError(no_match)
+        remaining = {
+            (frozenset((av, bv)), i + j)
+            for i, av in enumerate(a)
+            for j, bv in enumerate(b)
+        }
+        visited = set()
 
-    spec = interface(source, top)
-    # A zero operand masks every unknown partial-product bit, even if the other has X/Z.
-    # Otherwise any X/Z makes at least one term unknown and the full-width sum is X.
-    assign = f"assign {output} = ((|{left}) && (|{right})) ? ({left} * {right}) : {len(y)}'d0;"
-    module = f"{spec.header}\n{spec.declarations}\n{assign}\nendmodule\n"
-    if not spec.parameters:
-        return module
-    internal = f"{top}__mapped"
-    specialized = re.sub(rf"(\bmodule\s+){re.escape(top)}\b", rf"\g<1>{internal}", module, count=1)
-    return _wrap_parameterized_netlist(source, top, internal, specialized)
+        def collect(bits, offset):
+            """Consume weighted terms and bound the unsigned sum before any truncation."""
+            positions = [i for i, bit in enumerate(bits) if bit != "0"]
+            if not positions:
+                return 0
+            low, high = positions[0], positions[-1]
+            word = tuple(bits[low:high + 1])
+            if word in adders:
+                if word in visited:
+                    raise ValueError(no_match)
+                visited.add(word)
+                aa, bb = adders[word]
+                bound = collect(aa, offset + low) + collect(bb, offset + low)
+                if bound.bit_length() > len(word):
+                    raise ValueError(no_match)
+                return bound << low
+
+            bound = 0
+            for i in positions:
+                term = (partial_bits.get(bits[i]), offset + i)
+                if term not in remaining:
+                    raise ValueError(no_match)
+                remaining.remove(term)
+                bound += 1 << i
+            return bound
+
+        collect(y, 0)
+        if remaining:
+            raise ValueError(no_match)
+    except (ValueError, RecursionError) as exc:
+        if _matches_mul_exhaustive():
+            return _emit_native_mul()
+        raise ValueError(no_match) from exc
+
+    return _emit_native_mul()
 
 
 def _elaborate(source, top, opts, work, cache):

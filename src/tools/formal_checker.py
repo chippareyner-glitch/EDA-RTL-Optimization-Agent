@@ -47,6 +47,165 @@ def _has_undef_bits(module):
     return False
 
 
+def _build_in_masks(n_bits):
+    """Build exact 2^n bit-parallel truth-table masks for primary input bits 0..n_bits-1."""
+    size = 1 << n_bits
+    mask = (1 << size) - 1
+    masks = []
+    for idx in range(n_bits):
+        period = 1 << (idx + 1)
+        half = 1 << idx
+        v = ((1 << half) - 1) << half
+        cur = period
+        while cur < size:
+            v |= v << cur
+            cur <<= 1
+        masks.append(v)
+    return mask, masks
+
+
+def eval_2state_module_exhaustive(module, *, max_inputs=16):
+    """Evaluate all 2^N input vectors for a pure 2-state mapped combinational module.
+
+    Inputs are ordered deterministically by `(port_name, bit_index)`.
+    Returns `(port_order_in, {out_port: tuple_of_int_masks})` or `None` if unsupported.
+    """
+    if any(SEQ_CELL_RE.fullmatch(c["type"]) for c in module.get("cells", {}).values()):
+        return None
+    if any(p.get("direction") not in ("input", "output") for p in module.get("ports", {}).values()):
+        return None
+    if _has_undef_bits(module) or _has_undriven_bits(module):
+        return None
+    in_entries = []
+    for pname in sorted(module.get("ports", {})):
+        pinfo = module["ports"][pname]
+        if pinfo["direction"] == "input":
+            for bidx, b in enumerate(pinfo["bits"]):
+                if not isinstance(b, int):
+                    return None
+                in_entries.append((pname, bidx, b))
+    n_in = len(in_entries)
+    if n_in == 0 or n_in > max_inputs:
+        return None
+
+    mask, in_masks = _build_in_masks(n_in)
+    vals = {b: mv for (_, _, b), mv in zip(in_entries, in_masks)}
+
+    def get_v(b):
+        if b == "0":
+            return 0
+        if b == "1":
+            return mask
+        return vals[b]
+
+    supported = {
+        "$_NOT_", "$_BUF_", "$_AND_", "$_OR_", "$_XOR_",
+        "$_XNOR_", "$_NAND_", "$_NOR_", "$_ANDNOT_", "$_ORNOT_", "$_MUX_",
+    }
+    pending = {}
+    for cn, c in module.get("cells", {}).items():
+        ct = c["type"]
+        if ct == "$scopeinfo":
+            continue
+        if ct not in supported:
+            return None
+        pending[cn] = c
+
+    while pending:
+        progressed = False
+        for cn, c in list(pending.items()):
+            conns = c["connections"]
+            pdirs = c.get("port_directions", {})
+            ins = [b for p, bs in conns.items() if pdirs.get(p) == "input" for b in bs]
+            if not all(b in ("0", "1") or b in vals for b in ins):
+                continue
+            t = c["type"]
+            if t == "$_NOT_":
+                res = mask ^ get_v(conns["A"][0])
+            elif t == "$_BUF_":
+                res = get_v(conns["A"][0])
+            elif t == "$_AND_":
+                res = get_v(conns["A"][0]) & get_v(conns["B"][0])
+            elif t == "$_OR_":
+                res = get_v(conns["A"][0]) | get_v(conns["B"][0])
+            elif t == "$_XOR_":
+                res = get_v(conns["A"][0]) ^ get_v(conns["B"][0])
+            elif t == "$_XNOR_":
+                res = mask ^ (get_v(conns["A"][0]) ^ get_v(conns["B"][0]))
+            elif t == "$_NAND_":
+                res = mask ^ (get_v(conns["A"][0]) & get_v(conns["B"][0]))
+            elif t == "$_NOR_":
+                res = mask ^ (get_v(conns["A"][0]) | get_v(conns["B"][0]))
+            elif t == "$_ANDNOT_":
+                res = get_v(conns["A"][0]) & (mask ^ get_v(conns["B"][0]))
+            elif t == "$_ORNOT_":
+                res = get_v(conns["A"][0]) | (mask ^ get_v(conns["B"][0]))
+            else:
+                s = get_v(conns["S"][0])
+                res = (get_v(conns["B"][0]) & s) | (get_v(conns["A"][0]) & (mask ^ s))
+            vals[conns["Y"][0]] = res
+            del pending[cn]
+            progressed = True
+        if not progressed:
+            return None
+
+    out = {}
+    for pname in sorted(module.get("ports", {})):
+        pinfo = module["ports"][pname]
+        if pinfo["direction"] == "output":
+            if not all(b in ("0", "1") or b in vals for b in pinfo["bits"]):
+                return None
+            out[pname] = tuple(get_v(b) for b in pinfo["bits"])
+    return [(pn, bi) for pn, bi, _ in in_entries], out
+
+
+def _try_exhaustive_comb_proof(work, ports, *, dead_x_cleared, timeout, yosys_bin=None):
+    """Attempt exact 2^N bit-parallel equivalence check for <=16-input 2-state designs."""
+    src_cmds = (
+        "read_json reference_2s.json\nread_json candidate_2s.json"
+        if dead_x_cleared
+        else "read_rtlil pair.il"
+    )
+    script = (
+        f"{src_cmds}\n"
+        "cd reference\nflatten\ntechmap\nopt -fast\ncd ..\n"
+        "cd candidate\nflatten\ntechmap\nopt -fast\ncd ..\n"
+        "write_json exh_pair.json\n"
+    )
+    try:
+        run_yosys(script, work, name="exh_prep", timeout=min(timeout, 15.0), yosys_bin=yosys_bin)
+        mods = json.loads((work / "exh_pair.json").read_text(encoding="utf-8")).get("modules", {})
+        if "reference" not in mods or "candidate" not in mods:
+            return None
+        r_res = eval_2state_module_exhaustive(mods["reference"])
+        c_res = eval_2state_module_exhaustive(mods["candidate"])
+        if r_res is None or c_res is None or r_res[0] != c_res[0]:
+            return None
+        in_order, r_out = r_res
+        _, c_out = c_res
+        for p in sorted(ports):
+            rv, cv = r_out.get(p), c_out.get(p)
+            if rv is None or cv is None or len(rv) != len(cv):
+                return None
+            for bidx, (rm, cm) in enumerate(zip(rv, cv)):
+                diff = rm ^ cm
+                if diff:
+                    bad_idx = (diff & -diff).bit_length() - 1
+                    witness = []
+                    seen_p = {}
+                    for pos, (pn, pi) in enumerate(in_order):
+                        seen_p.setdefault(pn, {})[pi] = (bad_idx >> pos) & 1
+                    for pn in sorted(seen_p):
+                        bits = "".join(str(seen_p[pn][k]) for k in sorted(seen_p[pn], reverse=True))
+                        witness.append(f"{pn}={len(bits)}'b{bits}")
+                    wstr = f" (witness {', '.join(witness[:6])})" if witness else ""
+                    return False, f"Output mismatch in exhaustive 2^{len(in_order)} proof on {p}[{bidx}]{wstr}"
+        note = "; dead-X eliminated" if dead_x_cleared else ""
+        return True, f"Exhaustive 2^{len(in_order)} bit-parallel proof verified {', '.join(ports)} (default parameters{note})."
+    except (OSError, RuntimeError, ValueError):
+        return None
+
+
 def _sanitize_xz_to_zero(module):
     """Return a copy of a module with 'x'/'z' and undriven input bits replaced by '0'."""
     out = json.loads(json.dumps(module))
@@ -604,6 +763,21 @@ class FormalChecker:
                             has_undef = False
                             dead_x_cleared = True
 
+                remaining = deadline - monotonic()
+                if remaining <= 0:
+                    return False, f"Formal verification exceeded {self.timeout}s; see {work}"
+                if not has_undef:
+                    total_in = sum(
+                        len(p["bits"]) for p in ref_mod.get("ports", {}).values() if p.get("direction") == "input"
+                    )
+                    if 1 <= total_in <= 16 and not any(
+                        p.get("direction") == "inout" for p in ref_mod.get("ports", {}).values()
+                    ):
+                        exh = _try_exhaustive_comb_proof(
+                            work, ports, dead_x_cleared=dead_x_cleared, timeout=remaining, yosys_bin=self.yosys_bin
+                        )
+                        if exh is not None:
+                            return exh
                 remaining = deadline - monotonic()
                 if remaining <= 0:
                     return False, f"Formal verification exceeded {self.timeout}s; see {work}"

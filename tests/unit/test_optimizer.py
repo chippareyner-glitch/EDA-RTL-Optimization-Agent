@@ -1217,6 +1217,29 @@ endmodule
                 ok_s11, msg_s11 = checker.verify(s11_orig, s11_opt, "m_s11", root / "s11_formal")
                 self.assertTrue(ok_s11, f"egglog-eqsat signed *11 failed formal: {msg_s11}")
 
+    def test_exhaustive_2state_proof_and_general_native_multiplier(self):
+        from src.config import OUTPUT_DIR
+        from src.optimizer.rtlil_arith import generate_rtlil_candidate
+        from src.tools.formal_checker import FormalChecker
+
+        booth = Path("benchmarks/public/mult8/mult8_v5_booth_r4.v")
+        if not booth.is_file():
+            self.skipTest("mult8_v5_booth_r4.v not found")
+        src = booth.read_text(encoding="utf-8")
+        with tempfile.TemporaryDirectory(dir=OUTPUT_DIR) as tmp:
+            root = Path(tmp)
+            code = generate_rtlil_candidate(src, src, "mult8", "native-multiplier", root / "gen")
+            opt_p = root / "nat.v"
+            opt_p.write_text(code, encoding="utf-8")
+            ok, msg = FormalChecker(timeout=15).verify(booth, opt_p, "mult8", root / "formal")
+            self.assertTrue(ok, msg)
+            self.assertIn("Exhaustive 2^16", msg)
+
+            # Non-multiplier with identical 2-in 1-out signature must be rejected!
+            non_mul = "module notmul(input [3:0] a, input [3:0] b, output [7:0] y); assign y = {4'd0, a} + {4'd0, b}; endmodule\n"
+            with self.assertRaises(ValueError):
+                generate_rtlil_candidate(non_mul, non_mul, "notmul", "native-multiplier", root / "nonmul")
+
 
 
 
