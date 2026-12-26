@@ -1,5 +1,6 @@
 """OpenAI-compatible LLM client (DeepSeek / Gemini / Qwen) with bounded retries & token budget."""
 
+import http.client
 import json
 import time
 from urllib import error, request
@@ -82,8 +83,11 @@ class DeepSeekClient:
                     if exc.code >= 500:
                         self.usage_unknown = True
                     raise ModelUnavailable(f"DeepSeek HTTP {exc.code}") from exc
-                except (OSError, ValueError) as exc:
+                except (OSError, ValueError, http.client.HTTPException) as exc:
                     last_exc = exc
+                    if retry < retries - 1 and isinstance(exc, http.client.IncompleteRead):
+                        time.sleep(2 ** retry)
+                        continue
                     if isinstance(exc, TimeoutError) and m_idx < len(models) - 1:
                         break
                     self.usage_unknown = True
@@ -162,8 +166,11 @@ class DeepSeekClient:
                     if exc.code >= 500:
                         self.usage_unknown = True
                     raise ModelUnavailable(f"DeepSeek HTTP {exc.code}") from exc
-                except (OSError, ValueError) as exc:
+                except (OSError, ValueError, http.client.HTTPException) as exc:
                     last_exc = exc
+                    if retry < retries - 1 and isinstance(exc, http.client.IncompleteRead):
+                        time.sleep(2 ** retry)
+                        continue
                     if isinstance(exc, TimeoutError) and m_idx < len(models) - 1:
                         break
                     self.usage_unknown = True
