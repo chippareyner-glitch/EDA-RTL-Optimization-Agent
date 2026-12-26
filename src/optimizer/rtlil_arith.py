@@ -1278,6 +1278,143 @@ def apply_speculative_late_inc(doc, top):
     return changed
 
 
+def apply_late_cin_prefix_inc(doc, top, group_size=3):
+    """Rewrite unsigned `A + cin` (1-bit late carry-in) via grouped prefix-AND + XOR.
+
+    Computes `pref[i] = &A[i-1:0]` using only the early data bus `A` (grouped in chunks of
+    `group_size` for balanced delay and compact fanout), then injects the late 1-bit `cin`
+    at the leaves via `Y[i] = A[i] ^ (pref[i] & cin)`. Eliminates the duplicate `A + 1`
+    adder and trailing `W`-bit mux used by speculative incrementers while preserving exact
+    4-state `'x'` semantics through `_split_default_x_bit`.
+    """
+    mod = doc["modules"][top]
+    tainted = _tainted_bits(mod)
+    pb = PrefixBuilder(mod)
+    drivers = {}
+    for cname, cell in mod["cells"].items():
+        pdirs = cell.get("port_directions", {})
+        for port, bits in cell.get("connections", {}).items():
+            if pdirs.get(port) == "output":
+                for b in bits:
+                    if isinstance(b, int):
+                        drivers[b] = (cname, cell)
+
+    def _split_default_x_bit(bit, seen=frozenset()):
+        if bit in ("0", "1"):
+            return bit, "1"
+        if bit in ("x", "z") or not isinstance(bit, int) or bit in seen:
+            return None
+        if bit not in tainted:
+            return bit, "1"
+        info = drivers.get(bit)
+        if not info:
+            return None
+        _, pc = info
+        if pc["type"] not in ("$mux", "$pmux"):
+            return None
+        conns = pc["connections"]
+        pa_bits = conns.get("A", [])
+        pb_bits = conns.get("B", [])
+        ps_bits = conns.get("S", [])
+        py_bits = conns.get("Y", [])
+        if len(py_bits) != 1 or pa_bits != ["x"] or not ps_bits or len(pb_bits) != len(ps_bits):
+            return None
+        if any(s in ("x", "z") or (isinstance(s, int) and s in tainted) for s in ps_bits):
+            return None
+        next_seen = seen | {bit}
+        b_2s_list = []
+        arm_valids = []
+        for s_bit, b_bit in zip(ps_bits, pb_bits):
+            sub = _split_default_x_bit(b_bit, next_seen)
+            if sub is None:
+                return None
+            b2s, bv = sub
+            b_2s_list.append(b2s)
+            arm_valids.append(s_bit if bv == "1" else pb.AND(s_bit, bv))
+        valid = arm_valids[0]
+        for av in arm_valids[1:]:
+            valid = pb.OR(valid, av)
+        val_2s = pb.new_bit()
+        mod["cells"][f"$lcpinc_c2s_{next(pb.ids)}"] = {
+            "hide_name": 1,
+            "type": pc["type"],
+            "parameters": {"WIDTH": 1} if pc["type"] == "$mux" else dict(pc["parameters"]),
+            "attributes": {},
+            "port_directions": {"A": "input", "B": "input", "S": "input", "Y": "output"},
+            "connections": {"A": ["0"], "B": b_2s_list, "S": list(ps_bits), "Y": [val_2s]},
+        }
+        return val_2s, valid
+
+    def _and_all(bits):
+        acc = bits[0]
+        for b in bits[1:]:
+            acc = pb.AND(acc, b)
+        return acc
+
+    changed = False
+    k = max(2, int(group_size))
+    for cname, cell in list(mod["cells"].items()):
+        if cell["type"] != "$add" or not _is_unsigned(cell):
+            continue
+        conns = cell["connections"]
+        a, b, y = conns.get("A", []), conns.get("B", []), conns.get("Y", [])
+        w = len(y)
+        if w < 6:
+            continue
+        pa, pb_in = _pad_unsigned(a, w), _pad_unsigned(b, w)
+        match = None
+        for vec_data, vec_cin in ((pa, pb_in), (pb_in, pa)):
+            if (
+                all(bit == "0" for bit in vec_cin[1:])
+                and isinstance(vec_cin[0], int)
+                and not all(bit in ("0", "1") for bit in vec_data)
+                and not any(bit in ("x", "z") or (isinstance(bit, int) and bit in tainted) for bit in vec_data)
+            ):
+                cin_bit = vec_cin[0]
+                if cin_bit in tainted:
+                    split = _split_default_x_bit(cin_bit)
+                    if split is not None:
+                        match = (vec_data, split[0], split[1])
+                else:
+                    match = (vec_data, cin_bit, None)
+                break
+        if match is None:
+            continue
+        data_bits, cin_2s, valid_bit = match
+        n_grp = (w + k - 1) // k
+        grp_and = [_and_all(data_bits[g * k : min(w, (g + 1) * k)]) for g in range(n_grp)]
+        grp_pref = [grp_and[0]]
+        for g in range(1, n_grp):
+            grp_pref.append(pb.AND(grp_pref[g - 1], grp_and[g]))
+        res_2s = []
+        for i in range(w):
+            if i == 0:
+                pref_i = "1"
+            else:
+                g, off = i // k, i % k
+                if g == 0:
+                    pref_i = _and_all(data_bits[:i])
+                elif off == 0:
+                    pref_i = grp_pref[g - 1]
+                else:
+                    pref_i = pb.AND(grp_pref[g - 1], _and_all(data_bits[g * k : i]))
+            flip_i = cin_2s if pref_i == "1" else pb.AND(pref_i, cin_2s)
+            res_2s.append(pb.XOR(data_bits[i], flip_i))
+        if valid_bit is None:
+            pb.assign_bus(cname, res_2s, y)
+        else:
+            mod["cells"][cname] = {
+                "hide_name": 1,
+                "type": "$mux",
+                "parameters": {"WIDTH": w},
+                "attributes": {},
+                "port_directions": {"A": "input", "B": "input", "S": "input", "Y": "output"},
+                "connections": {"A": ["x"] * w, "B": res_2s, "S": [valid_bit], "Y": list(y)},
+            }
+        changed = True
+    return changed
+
+
 def apply_carry_free_add_zero(doc, top):
     """Rewrite unsigned (A + B + cin) == 0 / != 0 via Cortadella-Schmookler carry-free check.
 
@@ -1399,13 +1536,29 @@ def generate_rtlil_candidate(source_for_elab, original_source, top, mode, work_d
         netlist = (work / "mapped.v").read_text(encoding="utf-8")
         return _wrap_parameterized_netlist(original_source, top, internal, netlist)
 
-    if mode == "speculative-late-inc":
+    if mode in ("speculative-late-inc", "late-cin-prefix-inc"):
         doc = _elaborate(source_for_elab, top, _KEEP_UNDEFINED, work, elaboration_cache)
-        if not apply_speculative_late_inc(doc, top):
-            raise ValueError("No matching late-carry-in incrementers for speculative-late-inc")
+        fn = apply_speculative_late_inc if mode == "speculative-late-inc" else apply_late_cin_prefix_inc
+        if not fn(doc, top):
+            raise ValueError(f"No matching late-carry-in incrementers for {mode}")
         (work / "opt.json").write_text(json.dumps(doc), encoding="utf-8")
         run_yosys(
             f"read_json opt.json\n{_KEEP_UNDEFINED}\nrename {top} {internal}\nwrite_verilog -noattr mapped.v",
+            work, name="emit",
+        )
+        netlist = (work / "mapped.v").read_text(encoding="utf-8")
+        return _wrap_parameterized_netlist(original_source, top, internal, netlist)
+
+    if mode == "cfz-brent-kung":
+        elab_opts = _KEEP_UNDEFINED if _EXPLICIT_XZ_RE.search(uncomment(source_for_elab)) else "opt -full"
+        doc = _elaborate(source_for_elab, top, elab_opts, work, elaboration_cache)
+        c1 = apply_carry_free_add_zero(doc, top)
+        c2 = apply_sklansky_arithmetic(doc, top, fuse_cmp_sub=True, replace_adders=True, topology="brent-kung")
+        if not (c1 or c2):
+            raise ValueError("No matching arithmetic structures for cfz-brent-kung")
+        (work / "opt.json").write_text(json.dumps(doc), encoding="utf-8")
+        run_yosys(
+            f"read_json opt.json\n{_KEEP_UNDEFINED}\nopt_clean\nrename {top} {internal}\nwrite_verilog -noattr mapped.v",
             work, name="emit",
         )
         netlist = (work / "mapped.v").read_text(encoding="utf-8")

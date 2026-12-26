@@ -1312,6 +1312,80 @@ endmodule
             with self.assertRaises(ValueError):
                 generate_rtlil_candidate(x_src, x_src, "m_share", "mux-mul-share", root / "x_gen")
 
+    def test_late_cin_prefix_inc_2state_and_4state_x(self):
+        from src.config import OUTPUT_DIR
+        from src.optimizer.rtlil_arith import generate_rtlil_candidate
+        from src.tools.formal_checker import FormalChecker
+
+        src_2s = (
+            "module lcp_2s(input [11:0] a, input cin, output [11:0] y);\n"
+            "  assign y = a + cin;\nendmodule\n"
+        )
+        src_4s = (
+            "module lcp_4s(input [9:0] a, input [1:0] mode, input flag, output [9:0] y);\n"
+            "  reg c;\n"
+            "  always @(*) begin\n"
+            "    case (mode)\n"
+            "      2'b00: c = 1'b0;\n"
+            "      2'b01: c = flag;\n"
+            "      2'b10: c = a[0] & flag;\n"
+            "      default: c = 1'bx;\n"
+            "    endcase\n"
+            "  end\n"
+            "  assign y = a + c;\nendmodule\n"
+        )
+        checker = FormalChecker(timeout=20)
+        with tempfile.TemporaryDirectory(dir=OUTPUT_DIR) as tmp:
+            root = Path(tmp)
+            for name, src in (("lcp_2s", src_2s), ("lcp_4s", src_4s)):
+                code = generate_rtlil_candidate(src, src, name, "late-cin-prefix-inc", root / f"g_{name}")
+                gp = root / f"{name}_g.v"
+                cp = root / f"{name}_c.v"
+                gp.write_text(src, encoding="utf-8")
+                cp.write_text(code, encoding="utf-8")
+                ok, msg = checker.verify(gp, cp, name, root / f"f_{name}")
+                self.assertTrue(ok, msg)
+
+    def test_cfz_brent_kung_equivalence(self):
+        from src.config import OUTPUT_DIR
+        from src.optimizer.rtlil_arith import generate_rtlil_candidate
+        from src.tools.formal_checker import FormalChecker
+
+        src = (
+            "module cfz_bk_t(input [15:0] a, input [15:0] b, input sel, output [15:0] y, output z);\n"
+            "  wire [15:0] s = a + b;\n"
+            "  wire [15:0] d = a - b;\n"
+            "  assign z = (s == 16'd0);\n"
+            "  assign y = sel ? d : s;\nendmodule\n"
+        )
+        with tempfile.TemporaryDirectory(dir=OUTPUT_DIR) as tmp:
+            root = Path(tmp)
+            code = generate_rtlil_candidate(src, src, "cfz_bk_t", "cfz-brent-kung", root / "gen")
+            gp = root / "g.v"
+            cp = root / "c.v"
+            gp.write_text(src, encoding="utf-8")
+            cp.write_text(code, encoding="utf-8")
+            ok, msg = FormalChecker(timeout=20).verify(gp, cp, "cfz_bk_t", root / "formal")
+            self.assertTrue(ok, msg)
+
+    def test_beam_xz_sequential_helpers(self):
+        from src.optimizer.beam_search import _chain_uses_mt, _is_xz_sequential, _mt_family_key
+
+        self.assertTrue(_is_xz_sequential("module m(input clk, output reg [3:0] q); always @(posedge clk) q <= 4'hx; endmodule"))
+        self.assertFalse(_is_xz_sequential("module m(input clk, output reg [3:0] q); always @(posedge clk) q <= 4'h0; endmodule"))
+        self.assertFalse(_is_xz_sequential("module m(input a, output y); assign y = a ? 1'b1 : 1'bx; endmodule"))
+        self.assertTrue(_chain_uses_mt("phase1->mt-sop-bal+xsafe-sopb-dch"))
+        self.assertFalse(_chain_uses_mt("phase1->xsafe-sopb-dch->xsafe-simple-bal"))
+        self.assertEqual(
+            ("phase1", "mt-sop-bal"),
+            _mt_family_key("phase1->mt-sop-bal+xsafe-sopb-dch"),
+        )
+        self.assertEqual(
+            ("phase1", "mt-sop-bal"),
+            _mt_family_key("phase1->mt-sop-bal->xsafe-sopb-dch"),
+        )
+        self.assertIsNone(_mt_family_key("phase1->xsafe-sopb-dch"))
+
 
 
 

@@ -40,6 +40,7 @@ BEAM_L2_ABC_OPS = (
     "xsafe-sopb-dch",
     "xsafe-simple-bal",
     "xsafe-simple-gates",
+    "xsafe-dch-b0",
     "xsafe-mfs2-dc2-dch9",
     "xsafe-mfs2-dch0",
     "xsafe-level-aig",
@@ -147,6 +148,28 @@ def _extract_elab(wrapped_code: str, top: str) -> str | None:
         if "__eda_opt" in single.group() and "__eda_gold" in single.group():
             return wrapped_code
         return single.group() + "\n"
+    return None
+
+
+_EXPLICIT_XZ_SEQ_RE = re.compile(r"\b\d*'[bBhHoOdD][0-9a-fA-F_]*[xXzZ?]", re.I)
+_SEQ_CLOCK_RE = re.compile(r"\balways(?:_ff)?\s*@\s*\([^)]*\b(?:posedge|negedge)\b", re.I)
+
+
+def _is_xz_sequential(source: str) -> bool:
+    code = uncomment(source)
+    return bool(_SEQ_CLOCK_RE.search(code) and _EXPLICIT_XZ_SEQ_RE.search(code))
+
+
+def _chain_uses_mt(chain: str) -> bool:
+    return any(tok.startswith("mt-") for tok in chain.split("->")[1:])
+
+
+def _mt_family_key(chain: str) -> tuple[str, str] | None:
+    parts = chain.split("->")
+    for idx, tok in enumerate(parts[1:], 1):
+        if tok.startswith("mt-"):
+            mt_base = tok.split("+", 1)[0]
+            return ("->".join(parts[:idx]), mt_base)
     return None
 
 
@@ -288,10 +311,17 @@ def run_pareto_beam(
     l1_cands = _dispatch(_build_tasks(l1_seeds, budget["l1_ops"], budget["mt_ops"], mt_ok, "L1"))
 
     # Layer 2: top Pareto beam elites x focused polishing operators (skipping repeat last-step op)
-    beam = select_pareto_beam(l1_cands, baseline, k=eff_width)
+    # On sequential designs with explicit 'x'/'z' literals, 2-state AIGER `mt-*` candidates often
+    # fail 4-state init-'x' BMC, so guarantee `eff_width` non-`mt` Pareto elites survive into Layer 2.
+    is_xz_seq = _is_xz_sequential(original_source)
+    if is_xz_seq:
+        safe_l1 = [c for c in l1_cands if not _chain_uses_mt(c["chain"])]
+        beam = select_pareto_beam(safe_l1, baseline, k=eff_width)
+    else:
+        beam = select_pareto_beam(l1_cands, baseline, k=eff_width)
     l2_seeds = [{"label": b["chain"], "elab": b["elab"]} for b in beam]
     l2_cands = _dispatch(
-        _build_tasks(l2_seeds, budget["l2_ops"], budget["mt_ops"], mt_ok, "L2", skip_repeat_last=True)
+        _build_tasks(l2_seeds, budget["l2_ops"], budget["mt_ops"], mt_ok and not is_xz_seq, "L2", skip_repeat_last=True)
     )
 
     all_cands = l1_cands + l2_cands
@@ -304,6 +334,7 @@ def run_pareto_beam(
     records = []
     winner = None
     bad_prefixes: set[str] = set()
+    bad_mt_families: set[tuple[str, str]] = set()
     checked = 0
     for cand in candidates:
         if checked >= max_verify:
@@ -311,6 +342,9 @@ def run_pareto_beam(
         chain = cand["chain"]
         # Skip descendants of a chain that already failed equivalence (e.g. broken 4-state reset cone).
         if any(chain.startswith(bp + "->") for bp in bad_prefixes):
+            continue
+        mt_key = _mt_family_key(chain) if is_xz_seq else None
+        if mt_key is not None and mt_key in bad_mt_families:
             continue
         checked += 1
         passed, sec_msg = sec_fn(cand["path"])
@@ -328,6 +362,8 @@ def run_pareto_beam(
             records.append(rec)
             break
         bad_prefixes.add(chain)
+        if mt_key is not None:
+            bad_mt_families.add(mt_key)
         records.append(rec)
 
     if winner is None and not records and all_cands:
