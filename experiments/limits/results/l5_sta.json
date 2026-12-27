@@ -1,0 +1,562 @@
+{
+  "mapper": "Yosys 0.72+113 (git sha1 9e486d9dc, Release, Clang /usr/bin/clang++ 21.1.8)",
+  "verifier": "Yosys 0.33 (git sha1 2584903a060)",
+  "liberty_sha256": "8d540a4d4cf6d09d27c87ad067857a9c0c2eeb023ab7a56e058cd3113db4e9b1",
+  "specify_sha256": {
+    "cell33": "32402d82be89e14a3f2b4f5c72b350162a5a82ba33568fbfe8c97744a42ed71d",
+    "33": "b1c7351f6b181cec8a1141ced148ce83efbe94cdeb2396642173ed961a7a47b1"
+  },
+  "flow_order": [
+    "synth",
+    "generic"
+  ],
+  "metrics": [
+    "area_um2",
+    "sta_ps",
+    "pin_ps"
+  ],
+  "baseline_mape_pct": [
+    0.55315,
+    5.30239
+  ],
+  "mean_gain_pct": {
+    "l5_best": [
+      16.68063,
+      30.48078,
+      29.73096
+    ]
+  },
+  "rows": [
+    {
+      "case": 1,
+      "top": "barrel_shifter",
+      "original": {
+        "sha256": "dbfdb5cbbbd3f15709ef5918308c5400839cedf66f3bcb97af48f9b0de986571",
+        "flows": [
+          [
+            39.368,
+            277,
+            277
+          ],
+          [
+            39.368,
+            277,
+            277
+          ]
+        ],
+        "avg": [
+          39.368,
+          277,
+          277
+        ]
+      },
+      "screenshot": [
+        39.4,
+        275
+      ],
+      "l5_best": {
+        "sha256": "4f584be81d8cb9765694a668af97552f53ba8a1da29ea0817ecd032bdf94df4f",
+        "flows": [
+          [
+            33.25,
+            233,
+            228
+          ],
+          [
+            33.25,
+            253,
+            220
+          ]
+        ],
+        "avg": [
+          33.25,
+          243,
+          224
+        ],
+        "proof": {
+          "stress": "all shifts and operands",
+          "outputs": [
+            "out"
+          ],
+          "formal": "Exhaustive 2^11 bit-parallel proof verified out (default parameters).",
+          "vcd_seeds_passed": [
+            "0xdeadbeef",
+            "0x12345678"
+          ]
+        },
+        "gain": [
+          15.54054,
+          12.27437,
+          19.13357
+        ],
+        "both_smaller": true
+      }
+    },
+    {
+      "case": 2,
+      "top": "fp_rounding",
+      "original": {
+        "sha256": "1d42362b0d09e1fc16e12aab9dfee39583fb9af141fc363710e35c959cc16873",
+        "flows": [
+          [
+            89.11,
+            867,
+            812
+          ],
+          [
+            89.642,
+            867,
+            816
+          ]
+        ],
+        "avg": [
+          89.376,
+          867,
+          814
+        ]
+      },
+      "screenshot": [
+        89.4,
+        1023
+      ],
+      "l5_best": {
+        "sha256": "add70470c2e2bd48a869e74e9981a9cd039ee07b819fc098669fe0d3c99a2d16",
+        "flows": [
+          [
+            92.036,
+            446,
+            442
+          ],
+          [
+            92.036,
+            503,
+            495
+          ]
+        ],
+        "avg": [
+          92.036,
+          474.5,
+          468.5
+        ],
+        "proof": {
+          "stress": "all modes incl. X, ties, exact zero, overflow",
+          "outputs": [
+            "abs_rounded_o",
+            "sign_o",
+            "exact_zero_o"
+          ],
+          "formal": "Yosys SAT proved abs_rounded_o, sign_o, exact_zero_o (default parameters).",
+          "vcd_seeds_passed": [
+            "0xdeadbeef",
+            "0x12345678"
+          ],
+          "override": "DAT_WIDTH=16 SAT + simulation PASS"
+        },
+        "gain": [
+          -2.97619,
+          45.27105,
+          42.44472
+        ],
+        "both_smaller": false
+      }
+    },
+    {
+      "case": 3,
+      "top": "fixed_point_subtractor",
+      "original": {
+        "sha256": "ec8a083638dbd36009fa8dea9ebcfc6e080c8bd781905576a597edb70857c7ca",
+        "flows": [
+          [
+            431.452,
+            1870,
+            1749
+          ],
+          [
+            434.644,
+            1935,
+            1789
+          ]
+        ],
+        "avg": [
+          433.048,
+          1902.5,
+          1769
+        ]
+      },
+      "screenshot": [
+        429.9,
+        1955
+      ],
+      "l5_best": {
+        "sha256": "fc0dd9b770a0a5806fb94641b09edf7f31b3cf23c0e895f2a28eae9fe54a463f",
+        "flows": [
+          [
+            341.544,
+            1124,
+            1086
+          ],
+          [
+            342.608,
+            1153,
+            1085
+          ]
+        ],
+        "avg": [
+          342.076,
+          1138.5,
+          1085.5
+        ],
+        "proof": {
+          "stress": "equal magnitudes, zero wrap and sign ties",
+          "outputs": [
+            "c"
+          ],
+          "formal": "Yosys SAT proved c (default parameters; dead-X eliminated).",
+          "vcd_seeds_passed": [
+            "0xdeadbeef",
+            "0x12345678"
+          ],
+          "override": "N=24 SAT + simulation PASS"
+        },
+        "gain": [
+          21.00737,
+          40.15769,
+          38.63765
+        ],
+        "both_smaller": true
+      }
+    },
+    {
+      "case": 4,
+      "top": "div_16bit",
+      "original": {
+        "sha256": "29234fb08eb361ace4da727583d7b5f4bed2d1a164fdff4811f3657da0a3ed84",
+        "flows": [
+          [
+            761.824,
+            4348,
+            3995
+          ],
+          [
+            780.178,
+            4222,
+            3903
+          ]
+        ],
+        "avg": [
+          771.001,
+          4285,
+          3949
+        ]
+      },
+      "screenshot": [
+        759.2,
+        4650
+      ],
+      "l5_best": {
+        "sha256": "66bda34a9fa37586ef6bb2ad9df0a2f268f2e1c03ac1223f0d4a237ce8ea0246",
+        "flows": [
+          [
+            607.012,
+            3836,
+            3587
+          ],
+          [
+            611.002,
+            3804,
+            3510
+          ]
+        ],
+        "avg": [
+          609.007,
+          3820,
+          3548.5
+        ],
+        "proof": {
+          "stress": "all divisors, equal and adjacent candidates, wrap",
+          "outputs": [
+            "result",
+            "odd"
+          ],
+          "formal": "Yosys SAT proved result, odd (default parameters).",
+          "vcd_seeds_passed": [
+            "0xdeadbeef",
+            "0x12345678"
+          ]
+        },
+        "gain": [
+          21.01087,
+          10.85181,
+          10.14181
+        ],
+        "both_smaller": true
+      }
+    },
+    {
+      "case": 5,
+      "top": "verified_accu",
+      "original": {
+        "sha256": "67067237d33fa00128ceb7f60c3139cc1daae46d5c4af1d3e0ba140e63846fa2",
+        "flows": [
+          [
+            158.004,
+            810,
+            764
+          ],
+          [
+            158.004,
+            803,
+            766
+          ]
+        ],
+        "avg": [
+          158.004,
+          806.5,
+          765
+        ]
+      },
+      "screenshot": [
+        157.7,
+        787
+      ],
+      "l5_best": {
+        "sha256": "1562ea13a652ab36a74ab3c17e25b266eb7e4407a769bb427780a7fac205517e",
+        "flows": [
+          [
+            133.0,
+            633,
+            608
+          ],
+          [
+            132.202,
+            624,
+            607
+          ]
+        ],
+        "avg": [
+          132.601,
+          628.5,
+          607.5
+        ],
+        "proof": {
+          "stress": "full-scale sums, pauses and asynchronous reset",
+          "outputs": [
+            "valid_out",
+            "data_out"
+          ],
+          "formal": "Yosys SAT induction proved valid_out, data_out (default parameters).",
+          "vcd_seeds_passed": [
+            "0xdeadbeef",
+            "0x12345678"
+          ]
+        },
+        "gain": [
+          16.07744,
+          22.07068,
+          20.58824
+        ],
+        "both_smaller": true
+      }
+    },
+    {
+      "case": 6,
+      "top": "LIFObuffer",
+      "original": {
+        "sha256": "5ee34c8a8e29aa89ced8dba30da4a48974bf25f6fe366e2e447ec095fe67bda9",
+        "flows": [
+          [
+            231.952,
+            497,
+            494
+          ],
+          [
+            224.504,
+            524,
+            508
+          ]
+        ],
+        "avg": [
+          228.228,
+          510.5,
+          501
+        ]
+      },
+      "screenshot": [
+        228.6,
+        551
+      ],
+      "l5_best": {
+        "sha256": "2ffdfd59ce407397eef80f37ccd1eb5c96e74a405a1bbd5f2fc5db7a90cafe9b",
+        "flows": [
+          [
+            153.748,
+            348,
+            336
+          ],
+          [
+            153.482,
+            375,
+            366
+          ]
+        ],
+        "avg": [
+          153.615,
+          361.5,
+          351
+        ],
+        "proof": {
+          "stress": "overflow, underflow, stalls, reset when full",
+          "outputs": [
+            "EMPTY",
+            "FULL",
+            "dataOut"
+          ],
+          "formal": "Stack pointer, live words and all outputs proved by SAT induction + 5-step clock BMC.",
+          "vcd_seeds_passed": [
+            "0xdeadbeef",
+            "0x12345678"
+          ]
+        },
+        "gain": [
+          32.69231,
+          29.18707,
+          29.94012
+        ],
+        "both_smaller": true
+      }
+    },
+    {
+      "case": 7,
+      "top": "verified_adder_64bit",
+      "original": {
+        "sha256": "78ddd3f77dac5c273a906698773f19087d4a915c0a003857137188da4c26b8cb",
+        "flows": [
+          [
+            2409.428,
+            1293,
+            1156
+          ],
+          [
+            2470.608,
+            1185,
+            1069
+          ]
+        ],
+        "avg": [
+          2440.018,
+          1239,
+          1112.5
+        ]
+      },
+      "screenshot": [
+        2440.9,
+        1263
+      ],
+      "l5_best": {
+        "sha256": "257fe36772967b0d8eac587a3b35b42d279be735ccb8576abbe08616f81cb887",
+        "flows": [
+          [
+            1987.552,
+            576,
+            556
+          ],
+          [
+            1991.542,
+            596,
+            576
+          ]
+        ],
+        "avg": [
+          1989.547,
+          586,
+          566
+        ],
+        "proof": {
+          "stress": "carry across all chunks, bubbles and reset mid-flight",
+          "outputs": [
+            "result",
+            "o_en"
+          ],
+          "formal": "Yosys SAT induction proved result, o_en (default parameters).",
+          "vcd_seeds_passed": [
+            "0xdeadbeef",
+            "0x12345678"
+          ],
+          "override": "DATA_WIDTH=32 SAT + simulation PASS"
+        },
+        "gain": [
+          18.46179,
+          52.70379,
+          49.1236
+        ],
+        "both_smaller": true
+      }
+    },
+    {
+      "case": 8,
+      "top": "verified_radix2_div",
+      "original": {
+        "sha256": "d0bb171e8b6b701ca34c40328e8ab1be03995b659726f9c98f88db00796918df",
+        "flows": [
+          [
+            422.142,
+            900,
+            859
+          ],
+          [
+            408.044,
+            980,
+            894
+          ]
+        ],
+        "avg": [
+          415.09299999999996,
+          940,
+          876.5
+        ]
+      },
+      "screenshot": [
+        408.4,
+        981
+      ],
+      "l5_best": {
+        "sha256": "558aa575920c18059d767bc94488aef1b23e5156446ad903c13d90b27d6a6f0f",
+        "flows": [
+          [
+            369.74,
+            627,
+            621
+          ],
+          [
+            363.888,
+            664,
+            644
+          ]
+        ],
+        "avg": [
+          366.81399999999996,
+          645.5,
+          632.5
+        ],
+        "proof": {
+          "stress": "zero divisor, changing sign, backpressure and aborts",
+          "outputs": [
+            "res_valid",
+            "result"
+          ],
+          "formal": "Radix state relation and all outputs proved by SAT induction + 5-step clock BMC.",
+          "vcd_seeds_passed": [
+            "0xdeadbeef",
+            "0x12345678"
+          ]
+        },
+        "gain": [
+          11.63089,
+          31.32979,
+          27.83799
+        ],
+        "both_smaller": true
+      }
+    }
+  ]
+}

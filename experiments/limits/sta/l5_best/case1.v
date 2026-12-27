@@ -1,0 +1,27 @@
+module barrel_shifter(input [7:0] in, input [2:0] ctrl, output [7:0] out);
+    wire s = ctrl[2];
+    wire [7:4] z;
+    wire d0 = ~ctrl[0] & ~ctrl[1];
+    wire d2 = ~ctrl[0] & ctrl[1];
+    wire d1 = ctrl[0] & ~ctrl[1];
+    wire d3 = ctrl[0] & ctrl[1];
+    wire na0 = ~((d1 & in[1]) | (d2 & in[2]));
+    (* keep *) wire nb0 = ~((d0 & in[0]) | (d3 & in[3]) | s);
+    wire na1 = ~((d1 & in[2]) | (d2 & in[3]));
+    (* keep *) wire nb1 = ~((d0 & in[1]) | (d3 & in[4]) | s);
+    wire na2 = ~((d1 & in[3]) | (d2 & in[4]));
+    (* keep *) wire nb2 = ~((d0 & in[2]) | (d3 & in[5]) | s);
+    wire na3 = ~((d1 & in[4]) | (d2 & in[5]));
+    (* keep *) wire nb3 = ~((d0 & in[3]) | (d3 & in[6]) | s);
+    wire odd_pair = ctrl[1] ? in[7] : in[5];
+    wire even_pair = ctrl[1] ? in[6] : in[4];
+    assign z[4] = (ctrl[0] | even_pair) & (~ctrl[0] | odd_pair);
+    assign z[5] = (~ctrl[0] & odd_pair) | (d1 & in[6]);
+    assign z[6] = (d1 & in[7]) | (d0 & in[6]);
+    assign z[7] = ~(d1 | d2 | d3) & in[7];
+    assign out[0] = ~((na0 & nb0) | (s & ~z[4]));
+    assign out[1] = ~((na1 & nb1) | (s & ~z[5]));
+    assign out[2] = ~((na2 & nb2) | (s & ~z[6]));
+    assign out[3] = ~((na3 & nb3) | (s & ~z[7]));
+    assign out[7:4] = z[7:4] & {4{~s}};
+endmodule
