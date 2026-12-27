@@ -137,3 +137,4 @@
 ### 独立实验 codex/rtl-limits
 - [x] **L1** 公开八题 RTL 架构探索、同口径复测与等价验证。交付[五套 RTL 与报告](experiments/limits/README.md)，主流程优先版平均面积下降 14.34%，延时下降 34.16%，跨版本版 32/32 组双降 [DONE: Codex]
 - [x] **L2** [双流程 Yosys STA 与八题面积优先搜索](experiments/limits/sta/README.md)。原始基线平均绝对相对误差为面积 0.55%、延时 5.30%。dense 平均降 18.65% / 9.97%，joint 平均降 17.05% / 20.04%。尚未同时达到截图两项降幅 [DONE: Codex]
+- [x] **L3** [八题逐流程约束搜索](experiments/limits/sta/l3/README.md)。面积优先版合并降幅 18.56% / 16.47%，两条综合流程面积均超过 18.5% 降幅。联合版 17.75% / 20.24%，仍未同时达到截图两项数字 [DONE: Codex]
