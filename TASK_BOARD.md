@@ -133,3 +133,6 @@
 详见 [Phase 24 要求同步](COLLABORATION.md#phase-24)。
 
 复现命令及验收要点见 [Gemini 优化交接](COLLABORATION.md#phase-23)。
+
+### 独立实验 codex/rtl-limits
+- [x] **L1** 公开八题 RTL 架构探索、同口径复测与等价验证。交付[五套 RTL 与报告](experiments/limits/README.md)，主流程优先版平均面积下降 14.34%，延时下降 34.16%，跨版本版 32/32 组双降 [DONE: Codex]

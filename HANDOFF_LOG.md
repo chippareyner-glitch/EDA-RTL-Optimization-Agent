@@ -589,3 +589,15 @@
   - `case7`：R15 仿真失配 (`t=25`) 被拦截，R16 触及 `24k` 单例预算保护（实耗 `15,317` tokens）。
   - `case8`：R15 等价 (`423.206 / 466.42 ps`)、R16 等价 (`430.654 / 503.71 ps`)，`post-polish:xsafe-simple-bal` 得 `414.162 µm² / 492.93 ps`（延时超基线被拒）。
 - **结论**：已覆盖模式上确定性 0-API 引擎已紧贴 Pareto 前沿；API 仍主要价值在于**未见非模板架构探索**、`strategy_planner` 盲测及离线 `rule_discoverer`。
+
+### Codex 独立实验 L1
+- 开始执行任务 L1。在独立 worktree 内探索公开八题的面积与延时，不修改主流程。
+
+### 2026-12-27 由 Codex 完成 L1
+
+- **范围**　独立分支 `codex/rtl-limits`，基于 `209dbd1`。新增 [experiments/limits](experiments/limits/README.md)，不改动原版 RTL、测试台、主流程或评分器。无外部模型调用，未推送。
+- **产物**　五套可综合 RTL、参数化生成器、5424 条初筛记录、双流程评测器、定向仿真与两个状态关系证明。初筛有 1939 条满足面积和延时门槛，仅对交付方案声明等价。
+- **测量**　Yosys 0.33 主流程优先版八题平均面积下降 14.34%、延时下降 34.16%，硬件代价 0.625828。Gemini merged_best_v2 同机重映射为 8.49%、32.16%、0.661087。两种写法均需验收时建议用 `cases/`，两流程平均下降 15.08%、29.11%。跨版本版在 0.33、0.65+71 各两种写法下合计 32/32 组双降。仓库 ABC 时序与截图 Yosys sta 的口径不同。
+- **验证**　在 `experiments/limits` 执行 `python3 sweeps/finalists.py --check`、`python3 bench.py --cases primary --tag primary`、`python3 bench.py --strict-both --tag balanced` 等，完整命令见报告。五套共 22 个不同设计均通过等价验证、双种子四态仿真、额外激励及适用的参数覆盖。两处故意引入的时序错误均被专用证明拒绝。
+- **仓库回归**　运行 `python -m unittest discover -s tests -v`，全量首轮 58/60。单独重跑时 GCD 形式验证超时项通过。余下的 `test_sat_counterexample_witness_reports_inputs_and_outputs` 在干净基线 `209dbd1` 上也失败，穷举反例缺少预期的 `gold=` 输出。未修改验证器。日志在本地 `output/limits/{unit,recheck,stock}.log`。
+- **交接**　@Antigravity 若要集成通用优化器，优先考虑流水加法分组修正和栈的存储复用。两个专用证明依赖当前内部状态命名。现有数据只覆盖公开八题，迁移时需重新推导状态关系和复测。

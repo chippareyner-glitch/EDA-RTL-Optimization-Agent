@@ -1,0 +1,21 @@
+module barrel_shifter(in, ctrl, out);
+    input [7:0] in;
+    input [2:0] ctrl;
+    output [7:0] out;
+    wire [3:0] d;
+    wire [7:0] z;
+    assign d[0] = ctrl[1:0] == 2'd0;
+    assign d[1] = ctrl[1:0] == 2'd1;
+    assign d[2] = ctrl[1:0] == 2'd2;
+    assign d[3] = ctrl[1:0] == 2'd3;
+    assign z[0] = (~d[0] | in[0]) & (~d[1] | in[1]) & (~d[2] | in[2]) & (~d[3] | in[3]);
+    assign z[1] = (~d[0] | in[1]) & (~d[1] | in[2]) & (~d[2] | in[3]) & (~d[3] | in[4]);
+    assign z[2] = (~d[0] | in[2]) & (~d[1] | in[3]) & (~d[2] | in[4]) & (~d[3] | in[5]);
+    assign z[3] = (~d[0] | in[3]) & (~d[1] | in[4]) & (~d[2] | in[5]) & (~d[3] | in[6]);
+    assign z[4] = (d[0] & in[4]) | (d[1] & in[5]) | (d[2] & in[6]) | (d[3] & in[7]);
+    assign z[5] = (~d[0] | in[5]) & (~d[1] | in[6]) & (~d[2] | in[7]) & ~d[3];
+    assign z[6] = (~d[0] | in[6]) & (~d[1] | in[7]) & ~d[2] & ~d[3];
+    assign z[7] = (~d[0] | in[7]) & ~d[1] & ~d[2] & ~d[3];
+    assign out[7:4] = z[7:4] & {4{~ctrl[2]}};
+    assign out[3:0] = (z[7:4] | {4{~ctrl[2]}}) & (z[3:0] | {4{ctrl[2]}});
+endmodule

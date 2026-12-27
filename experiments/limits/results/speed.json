@@ -1,0 +1,525 @@
+{
+  "yosys": "Yosys 0.33 (git sha1 2584903a060)",
+  "liberty_sha256": "8d540a4d4cf6d09d27c87ad067857a9c0c2eeb023ab7a56e058cd3113db4e9b1",
+  "synth_sha256": "fda7cdc81fae1fdfb3f6a6584ec1a6829839a4e4492efa6e59128649adb29239",
+  "summary": {
+    "gain": {
+      "synth": {
+        "area": 11.71593,
+        "delay_ps": 36.38926,
+        "cost": 0.632253
+      },
+      "alternate": {
+        "area": 10.556685,
+        "delay_ps": 33.392699,
+        "cost": 0.647038
+      },
+      "mean": {
+        "area": 11.136308,
+        "delay_ps": 34.890979,
+        "cost": 0.639646
+      }
+    }
+  },
+  "rows": [
+    {
+      "case": 1,
+      "top": "barrel_shifter",
+      "original": {
+        "sha256": "dbfdb5cbbbd3f15709ef5918308c5400839cedf66f3bcb97af48f9b0de986571",
+        "synth": {
+          "area": 39.368,
+          "depth": 4,
+          "delay_ps": 169.35,
+          "ff": 0
+        },
+        "alternate": {
+          "area": 39.368,
+          "delay_ps": 169.35
+        }
+      },
+      "candidate": {
+        "sha256": "0b5f2750dbc30a6f3dd02b94113df07e4697700d1df0c3cb736e3904345bc47a",
+        "synth": {
+          "area": 38.57,
+          "depth": 4,
+          "delay_ps": 121.16,
+          "ff": 0
+        },
+        "alternate": {
+          "area": 38.57,
+          "delay_ps": 121.16
+        }
+      },
+      "gain": {
+        "synth": {
+          "area": 2.02703,
+          "delay_ps": 28.45586,
+          "cost": 0.704497283
+        },
+        "alternate": {
+          "area": 2.02703,
+          "delay_ps": 28.45586,
+          "cost": 0.704497283
+        },
+        "mean": {
+          "area": 2.02703,
+          "delay_ps": 28.45586,
+          "cost": 0.704497283
+        }
+      },
+      "verification": {
+        "stress": "all shifts and operands",
+        "outputs": [
+          "out"
+        ],
+        "formal": "Exhaustive 2^11 bit-parallel proof verified out (default parameters).",
+        "vcd_seeds_passed": [
+          "0xdeadbeef",
+          "0x12345678"
+        ]
+      },
+      "accepted": true,
+      "alternate_accepted": true,
+      "elapsed_s": 7.2
+    },
+    {
+      "case": 2,
+      "top": "fp_rounding",
+      "original": {
+        "sha256": "1d42362b0d09e1fc16e12aab9dfee39583fb9af141fc363710e35c959cc16873",
+        "synth": {
+          "area": 92.036,
+          "depth": 12,
+          "delay_ps": 810.12,
+          "ff": 0
+        },
+        "alternate": {
+          "area": 88.578,
+          "delay_ps": 851.97
+        }
+      },
+      "candidate": {
+        "sha256": "0b86b8a817a6cdf330d90beacc9e7803c6daad05505519eada3f38ce5d025f98",
+        "synth": {
+          "area": 91.77,
+          "depth": 7,
+          "delay_ps": 363.9,
+          "ff": 0
+        },
+        "alternate": {
+          "area": 99.75,
+          "delay_ps": 386.27
+        }
+      },
+      "gain": {
+        "synth": {
+          "area": 0.28902,
+          "delay_ps": 55.08073,
+          "cost": 0.633312727
+        },
+        "alternate": {
+          "area": -12.61261,
+          "delay_ps": 54.66155,
+          "cost": 0.699078416
+        },
+        "mean": {
+          "area": -6.161795,
+          "delay_ps": 54.87114,
+          "cost": 0.6661955715
+        }
+      },
+      "verification": {
+        "stress": "all modes incl. X, ties, exact zero, overflow",
+        "outputs": [
+          "abs_rounded_o",
+          "sign_o",
+          "exact_zero_o"
+        ],
+        "formal": "Yosys SAT proved abs_rounded_o, sign_o, exact_zero_o (default parameters).",
+        "vcd_seeds_passed": [
+          "0xdeadbeef",
+          "0x12345678"
+        ],
+        "override": "DAT_WIDTH=16 SAT + simulation PASS"
+      },
+      "accepted": true,
+      "alternate_accepted": false,
+      "elapsed_s": 7.58
+    },
+    {
+      "case": 3,
+      "top": "fixed_point_subtractor",
+      "original": {
+        "sha256": "ec8a083638dbd36009fa8dea9ebcfc6e080c8bd781905576a597edb70857c7ca",
+        "synth": {
+          "area": 455.392,
+          "depth": 33,
+          "delay_ps": 1248.96,
+          "ff": 0
+        },
+        "alternate": {
+          "area": 458.318,
+          "delay_ps": 1246.57
+        }
+      },
+      "candidate": {
+        "sha256": "56b25d8d0ed67d69b20639f628a7c5f862e2cc0252948283e8b42dbbe64c40b2",
+        "synth": {
+          "area": 376.922,
+          "depth": 18,
+          "delay_ps": 982.13,
+          "ff": 0
+        },
+        "alternate": {
+          "area": 376.922,
+          "delay_ps": 982.13
+        }
+      },
+      "gain": {
+        "synth": {
+          "area": 17.23131,
+          "delay_ps": 21.36417,
+          "cost": 0.649750933
+        },
+        "alternate": {
+          "area": 17.75972,
+          "delay_ps": 21.21341,
+          "cost": 0.647561164
+        },
+        "mean": {
+          "area": 17.495515,
+          "delay_ps": 21.28879,
+          "cost": 0.6486560484999999
+        }
+      },
+      "verification": {
+        "stress": "equal magnitudes, zero wrap and sign ties",
+        "outputs": [
+          "c"
+        ],
+        "formal": "Yosys SAT proved c (default parameters; dead-X eliminated).",
+        "vcd_seeds_passed": [
+          "0xdeadbeef",
+          "0x12345678"
+        ],
+        "override": "N=24 SAT + simulation PASS"
+      },
+      "accepted": true,
+      "alternate_accepted": true,
+      "elapsed_s": 13.67
+    },
+    {
+      "case": 4,
+      "top": "div_16bit",
+      "original": {
+        "sha256": "29234fb08eb361ace4da727583d7b5f4bed2d1a164fdff4811f3657da0a3ed84",
+        "synth": {
+          "area": 806.778,
+          "depth": 82,
+          "delay_ps": 3091.72,
+          "ff": 0
+        },
+        "alternate": {
+          "area": 796.67,
+          "delay_ps": 3836.04
+        }
+      },
+      "candidate": {
+        "sha256": "7d8fb5d9b1ffc762f5b8f8166bbc5868fa03ac20379dac7844d7ffff5ef40802",
+        "synth": {
+          "area": 668.724,
+          "depth": 69,
+          "delay_ps": 2744.44,
+          "ff": 0
+        },
+        "alternate": {
+          "area": 673.778,
+          "delay_ps": 2715.76
+        }
+      },
+      "gain": {
+        "synth": {
+          "area": 17.11177,
+          "delay_ps": 11.23258,
+          "cost": 0.6807434
+        },
+        "alternate": {
+          "area": 15.42571,
+          "delay_ps": 29.20408,
+          "cost": 0.635259227
+        },
+        "mean": {
+          "area": 16.26874,
+          "delay_ps": 20.21833,
+          "cost": 0.6580013135
+        }
+      },
+      "verification": {
+        "stress": "all divisors, equal and adjacent candidates, wrap",
+        "outputs": [
+          "result",
+          "odd"
+        ],
+        "formal": "Yosys SAT proved result, odd (default parameters).",
+        "vcd_seeds_passed": [
+          "0xdeadbeef",
+          "0x12345678"
+        ]
+      },
+      "accepted": true,
+      "alternate_accepted": true,
+      "elapsed_s": 20.14
+    },
+    {
+      "case": 5,
+      "top": "verified_accu",
+      "original": {
+        "sha256": "67067237d33fa00128ceb7f60c3139cc1daae46d5c4af1d3e0ba140e63846fa2",
+        "synth": {
+          "area": 153.748,
+          "depth": 11,
+          "delay_ps": 419.16,
+          "ff": 13
+        },
+        "alternate": {
+          "area": 153.482,
+          "delay_ps": 359.51
+        }
+      },
+      "candidate": {
+        "sha256": "294b538e6882b2bbf746255ab83a8b03d0aacd76ff099f80aed93c31a3eadd19",
+        "synth": {
+          "area": 152.95,
+          "depth": 8,
+          "delay_ps": 254.03,
+          "ff": 13
+        },
+        "alternate": {
+          "area": 152.95,
+          "delay_ps": 254.03
+        }
+      },
+      "gain": {
+        "synth": {
+          "area": 0.51903,
+          "delay_ps": 39.39546,
+          "cost": 0.679218472
+        },
+        "alternate": {
+          "area": 0.34662,
+          "delay_ps": 29.33993,
+          "cost": 0.710247093
+        },
+        "mean": {
+          "area": 0.432825,
+          "delay_ps": 34.367695,
+          "cost": 0.6947327825
+        }
+      },
+      "verification": {
+        "stress": "full-scale sums, pauses and asynchronous reset",
+        "outputs": [
+          "valid_out",
+          "data_out"
+        ],
+        "formal": "Yosys SAT induction proved valid_out, data_out (default parameters).",
+        "vcd_seeds_passed": [
+          "0xdeadbeef",
+          "0x12345678"
+        ]
+      },
+      "accepted": true,
+      "alternate_accepted": true,
+      "elapsed_s": 7.41
+    },
+    {
+      "case": 6,
+      "top": "LIFObuffer",
+      "original": {
+        "sha256": "5ee34c8a8e29aa89ced8dba30da4a48974bf25f6fe366e2e447ec095fe67bda9",
+        "synth": {
+          "area": 229.292,
+          "depth": 5,
+          "delay_ps": 314.15,
+          "ff": 25
+        },
+        "alternate": {
+          "area": 235.144,
+          "delay_ps": 235.92
+        }
+      },
+      "candidate": {
+        "sha256": "124ec02d284897b5d2553adc513a4852eae058a5a5f928975fa0f4a09c048a85",
+        "synth": {
+          "area": 168.644,
+          "depth": 4,
+          "delay_ps": 163.0,
+          "ff": 21
+        },
+        "alternate": {
+          "area": 177.422,
+          "delay_ps": 181.03
+        }
+      },
+      "gain": {
+        "synth": {
+          "area": 26.45012,
+          "delay_ps": 48.11396,
+          "cost": 0.523407545
+        },
+        "alternate": {
+          "area": 24.54751,
+          "delay_ps": 23.26636,
+          "cost": 0.607463359
+        },
+        "mean": {
+          "area": 25.498815,
+          "delay_ps": 35.69016,
+          "cost": 0.565435452
+        }
+      },
+      "verification": {
+        "stress": "overflow, underflow, stalls, reset when full",
+        "outputs": [
+          "EMPTY",
+          "FULL",
+          "dataOut"
+        ],
+        "formal": "Stack pointer, live words and all outputs proved by SAT induction + 5-step clock BMC.",
+        "vcd_seeds_passed": [
+          "0xdeadbeef",
+          "0x12345678"
+        ]
+      },
+      "accepted": true,
+      "alternate_accepted": true,
+      "elapsed_s": 8.32
+    },
+    {
+      "case": 7,
+      "top": "verified_adder_64bit",
+      "original": {
+        "sha256": "78ddd3f77dac5c273a906698773f19087d4a915c0a003857137188da4c26b8cb",
+        "synth": {
+          "area": 2428.048,
+          "depth": 18,
+          "delay_ps": 708.54,
+          "ff": 360
+        },
+        "alternate": {
+          "area": 2544.29,
+          "delay_ps": 672.0
+        }
+      },
+      "candidate": {
+        "sha256": "dc75ad512ad132f69f5b23d63a16034e762134db4a41f91637038961459e8ca7",
+        "synth": {
+          "area": 2023.994,
+          "depth": 9,
+          "delay_ps": 297.64,
+          "ff": 270
+        },
+        "alternate": {
+          "area": 2024.526,
+          "delay_ps": 299.73
+        }
+      },
+      "gain": {
+        "synth": {
+          "area": 16.6411,
+          "delay_ps": 57.99249,
+          "cost": 0.542817004
+        },
+        "alternate": {
+          "area": 20.42865,
+          "delay_ps": 55.39732,
+          "cost": 0.531664805
+        },
+        "mean": {
+          "area": 18.534875,
+          "delay_ps": 56.694905,
+          "cost": 0.5372409045
+        }
+      },
+      "verification": {
+        "stress": "carry across all chunks, bubbles and reset mid-flight",
+        "outputs": [
+          "result",
+          "o_en"
+        ],
+        "formal": "Yosys SAT induction proved result, o_en (default parameters).",
+        "vcd_seeds_passed": [
+          "0xdeadbeef",
+          "0x12345678"
+        ],
+        "override": "DATA_WIDTH=32 SAT + simulation PASS"
+      },
+      "accepted": true,
+      "alternate_accepted": true,
+      "elapsed_s": 20.62
+    },
+    {
+      "case": 8,
+      "top": "verified_radix2_div",
+      "original": {
+        "sha256": "d0bb171e8b6b701ca34c40328e8ab1be03995b659726f9c98f88db00796918df",
+        "synth": {
+          "area": 440.762,
+          "depth": 14,
+          "delay_ps": 476.24,
+          "ff": 33
+        },
+        "alternate": {
+          "area": 456.988,
+          "delay_ps": 451.43
+        }
+      },
+      "candidate": {
+        "sha256": "0e7a99c61f029cbfc79e3912721380cddec66fb60707ee420552de89753bd3bc",
+        "synth": {
+          "area": 381.444,
+          "depth": 8,
+          "delay_ps": 335.85,
+          "ff": 31
+        },
+        "alternate": {
+          "area": 381.444,
+          "delay_ps": 335.85
+        }
+      },
+      "gain": {
+        "synth": {
+          "area": 13.45806,
+          "delay_ps": 29.47883,
+          "cost": 0.644273214
+        },
+        "alternate": {
+          "area": 16.53085,
+          "delay_ps": 25.60308,
+          "cost": 0.6405365
+        },
+        "mean": {
+          "area": 14.994455,
+          "delay_ps": 27.540954999999997,
+          "cost": 0.642404857
+        }
+      },
+      "verification": {
+        "stress": "zero divisor, changing sign, backpressure and aborts",
+        "outputs": [
+          "res_valid",
+          "result"
+        ],
+        "formal": "Radix state relation and all outputs proved by SAT induction + 5-step clock BMC.",
+        "vcd_seeds_passed": [
+          "0xdeadbeef",
+          "0x12345678"
+        ]
+      },
+      "accepted": true,
+      "alternate_accepted": true,
+      "elapsed_s": 9.1
+    }
+  ]
+}
