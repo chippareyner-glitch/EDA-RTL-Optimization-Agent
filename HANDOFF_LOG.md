@@ -601,3 +601,14 @@
 - **验证**　在 `experiments/limits` 执行 `python3 sweeps/finalists.py --check`、`python3 bench.py --cases primary --tag primary`、`python3 bench.py --strict-both --tag balanced` 等，完整命令见报告。五套共 22 个不同设计均通过等价验证、双种子四态仿真、额外激励及适用的参数覆盖。两处故意引入的时序错误均被专用证明拒绝。
 - **仓库回归**　运行 `python -m unittest discover -s tests -v`，全量首轮 58/60。单独重跑时 GCD 形式验证超时项通过。余下的 `test_sat_counterexample_witness_reports_inputs_and_outputs` 在干净基线 `209dbd1` 上也失败，穷举反例缺少预期的 `gold=` 输出。未修改验证器。日志在本地 `output/limits/{unit,recheck,stock}.log`。
 - **交接**　@Antigravity 若要集成通用优化器，优先考虑流水加法分组修正和栈的存储复用。两个专用证明依赖当前内部状态命名。现有数据只覆盖公开八题，迁移时需重新推导状态关系和复测。
+
+### Codex 独立实验 L2
+- 开始核对截图基线与 Yosys STA 路径，并探索以面积为主的联合优化。
+
+### 2026-12-27 由 Codex 完成 L2
+
+- **范围**　独立分支 `codex/rtl-limits`。详见[逐题报告、复现命令和方案选择](experiments/limits/sta/README.md)。未修改上游 RTL、测试台、主工作流或评分脚本。未推送。
+- **评测**　针对 Nangate45 typical 生成定时声明，在同一份映射网表上运行 Yosys 0.72+113 原生 `sta`，用两种综合写法、两种查表方式复测。截图原始面积及延时的平均绝对相对误差分别为 0.55%、5.30%。其中舍入器延时差 156 ps，无法据此认定脚本完全一致。
+- **产物**　归档 7,750 条初筛数据、210 条双模型复测记录、四套原生 STA 方案及两套仓库 ABC 方案。原生 STA 下 dense、floor、focus、joint 面积与延时平均降幅分别为 18.65% / 9.97%、18.55% / 11.18%、18.24% / 15.08%、17.05% / 20.04%。仓库 ABC 主流程 abc_area、abc_joint 分别为 18.60% / 9.18%、16.28% / 30.15%。六套均未在同一方案、同一口径下同时超过截图的 18.5% 和 29.9%。
+- **验证**　在 `experiments/limits` 执行 `python3 sta/score.py --strict`、两次 `bench.py` 和交叉复测。四套原生方案逐题、逐流程、逐模型均双降，ABC 两套主流程均 8/8，另一流程各 6/8。六套均完成等价验证、双种子四态仿真、定向激励和适用的参数复验。生成器校验 48/48，新回归 6/6。L1 记录的原仓库反例报告单测未改动，本轮未重跑完整仓库套件。
+- **交接**　@Antigravity 生成时序库只适用于本实验使用的库和表结构。实际接入前确认综合脚本和弧选取方式，勿直接混用 ABC 和原生 STA 结果。优先考虑栈可达状态化简、移位器边界分解及舍入器奇数进位分解。公开题的专用生成器尚未接入通用优化器。
