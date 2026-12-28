@@ -70,6 +70,23 @@ class CarryBorrowTests(unittest.TestCase):
             self.assertIn("cb_diff", candidate)
             self.prove(source, candidate, f"parallel_{width}")
 
+    def test_short_and_mapped_bypass(self):
+        for mode in ("short-carry-bypass", "map-carry-bypass"):
+            self.assertEqual(RTLIL_ARITH_RULES.count(mode), 1)
+            for width, clear in ((9, False), (18, True)):
+                src = circuit(width, parametric=True, suppress=clear)
+                tag = f"{mode}_{width}"
+                opt = generate_rtlil_candidate(src, src, "datapath", mode, self.work / tag)
+                self.prove(src, opt, "proof_" + tag)
+                self.prove(
+                    src.replace(f"COUNT = {width}", "COUNT = 11"),
+                    opt.replace(f"COUNT = {width}", "COUNT = 11"),
+                    "override_" + tag,
+                )
+            unsupported = src.replace("y < x", "y <= x")
+            with self.assertRaises(ValueError):
+                generate_rtlil_candidate(src, unsupported, "datapath", mode, self.work / "reject")
+
     def test_override_retains_original_logic(self):
         source = circuit(16, parametric=True)
         candidate = self.rewrite(source)

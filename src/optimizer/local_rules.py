@@ -446,6 +446,8 @@ RTLIL_ARITH_RULES = [
     "shared-shift-decode",
     "share-carry-borrow",
     "share-borrow-compare",
+    "short-carry-bypass",
+    "map-carry-bypass",
     "native-multiplier",
     "mux-mul-share",
     "egglog-eqsat",

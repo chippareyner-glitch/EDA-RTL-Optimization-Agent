@@ -1498,7 +1498,9 @@ def generate_rtlil_candidate(source_for_elab, original_source, top, mode, work_d
     work = Path(work_dir)
     work.mkdir(parents=True, exist_ok=True)
     # An earlier local rewrite may have changed the data path; match the original graph.
-    magnitude_mode = mode in ("share-carry-borrow", "share-borrow-compare")
+    magnitude_mode = mode in (
+        "share-carry-borrow", "share-borrow-compare", "short-carry-bypass", "map-carry-bypass"
+    )
     if mode == "shared-shift-decode" or magnitude_mode:
         source_for_elab = original_source
     (work / "input.v").write_text(source_for_elab, encoding="utf-8")
@@ -1518,9 +1520,18 @@ def generate_rtlil_candidate(source_for_elab, original_source, top, mode, work_d
 
         spec = ports_for_arithmetic(original_source, top)
         doc = _elaborate(original_source, top, _KEEP_UNDEFINED, work, elaboration_cache)
-        return candidate(
-            doc["modules"][top], spec, original_source, top, parallel=mode == "share-borrow-compare"
-        )
+        inputs = doc["modules"][top], spec, original_source, top
+        if mode == "short-carry-bypass":
+            return candidate(*inputs, group=4, first=2, high=13, polarity=0b0010)
+        if mode == "map-carry-bypass":
+            # Try a different comparison cut before mapping. The raw seed may
+            # be filtered by PPA even when its mapped implementation wins.
+            seed = candidate(*inputs, high=15, polarity=0b0110)
+            return generate_rtlil_candidate(
+                seed, original_source, top, "xsafe-simple-gates", work / "map",
+                elaboration_cache=elaboration_cache,
+            )
+        return candidate(*inputs, parallel=mode == "share-borrow-compare")
 
     if mode == "native-multiplier":
         doc = _elaborate(source_for_elab, top, _KEEP_UNDEFINED, work, elaboration_cache)

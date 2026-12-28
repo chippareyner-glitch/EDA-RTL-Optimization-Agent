@@ -18,6 +18,16 @@ from src.optimizer.reflector import classify_failure
 
 # Concise, design-independent strategy descriptions + intrinsic tags for verified local transform labels.
 RULE_DESCRIPTIONS = {
+    "short-carry-bypass": (
+        ("mux_arith", "subtract", "compare", "add"),
+        "Bypass four propagating bits at a time and shorten the upper comparison segment.",
+        "A sign-selected unsigned add or subtract with independent sign routing.",
+    ),
+    "map-carry-bypass": (
+        ("mux_arith", "subtract", "compare", "add"),
+        "Remap a shared carry and borrow path with an alternate comparison polarity to simple gates.",
+        "A sign-selected unsigned add or subtract with parity-dependent propagation.",
+    ),
     "share-borrow-compare": (
         ("mux_arith", "subtract", "compare", "add"),
         "Compute both magnitudes in parallel and reuse the widened difference's borrow and an equality check.",
