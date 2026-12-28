@@ -16,10 +16,9 @@ from shortlist import design, write_models
 
 SENSITIVITY = RESULTS / "l6_sensitivity.json"
 PROFILES = (prev.PROFILE, PROFILE)
-LABELS = ("original", *PROFILES)
 
 
-def pairs(data):
+def pairs(data, profiles=PROFILES):
     for pair in combinations(data, 2):
         ref = [[data[f][i]["original"] for f in pair] for i in range(8)]
         errors = [
@@ -27,20 +26,18 @@ def pairs(data):
             for i, row in enumerate(ref)
         ]
         summary = dict(pair=list(pair), baseline_mape_pct=[round(mean(e), 5) for e in zip(*errors)])
-        for name in PROFILES:
+        for name in profiles:
             values = [score([data[f][i][name] for f in pair], base) for i, base in enumerate(ref)]
             summary[name] = round(float(mean(values)), 6)
         yield summary
 
 
-def audit(jobs):
-    reports = {
-        name: json.loads(path.read_text()) for name, path in zip(PROFILES, [prev.REPORT, REPORT])
-    }
-    current = reports[PROFILE]
+def audit(jobs, profiles=PROFILES, paths=(prev.REPORT, REPORT), out=OUT):
+    reports = {name: json.loads(path.read_text()) for name, path in zip(profiles, paths, strict=True)}
+    current = reports[profiles[-1]]
     if subprocess.check_output([BIN, "-V"], text=True).strip() != current["mapper"]:
         raise ValueError("Mapper drift")
-    work = OUT / "diagnostic"
+    work = out / "diagnostic"
     write_models(work)
     for name, h in current["specify_sha256"].items():
         if digest(work / f"{name}.v") != h:
@@ -52,7 +49,7 @@ def audit(jobs):
     def run(task):
         f, i = task
         out = {}
-        for name in LABELS:
+        for name in ("original", *profiles):
             source = GOLD / f"case{i}/rtl.v" if name == "original" else STA / name / f"case{i}.v"
             r = reports.get(name, current)["rows"][i - 1][name]
             if digest(source) != r["sha256"]:
@@ -67,10 +64,10 @@ def audit(jobs):
         for f, res in pool.map(run, [(f, i) for f in recipes for i in range(1, 9)]):
             data[f].append(res)
     return dict(
-        reports={p.name: digest(p) for p in (prev.REPORT, REPORT)},
+        reports={p.name: digest(p) for p in paths},
         recipes=recipes,
         measurements=data,
-        summary=list(pairs(data)),
+        summary=list(pairs(data, profiles)),
     )
 
 

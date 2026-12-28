@@ -1,0 +1,667 @@
+{
+  "yosys": "Yosys 0.33 (git sha1 2584903a060)",
+  "liberty_sha256": "8d540a4d4cf6d09d27c87ad067857a9c0c2eeb023ab7a56e058cd3113db4e9b1",
+  "synth_sha256": "fda7cdc81fae1fdfb3f6a6584ec1a6829839a4e4492efa6e59128649adb29239",
+  "summary": {
+    "gain": {
+      "synth": {
+        "area": 16.583631,
+        "delay_ps": 26.788141,
+        "cost": 0.636717
+      },
+      "alternate": {
+        "area": 16.261151,
+        "delay_ps": 25.247077,
+        "cost": 0.642953
+      },
+      "mean": {
+        "area": 16.422391,
+        "delay_ps": 26.017609,
+        "cost": 0.639835
+      }
+    },
+    "reference_gain": {
+      "synth": {
+        "area": 16.489479,
+        "delay_ps": 25.811342,
+        "cost": 0.640119
+      },
+      "alternate": {
+        "area": 16.353586,
+        "delay_ps": 21.667531,
+        "cost": 0.653229
+      },
+      "mean": {
+        "area": 16.421532,
+        "delay_ps": 23.739437,
+        "cost": 0.646674
+      }
+    }
+  },
+  "rows": [
+    {
+      "case": 1,
+      "top": "barrel_shifter",
+      "original": {
+        "sha256": "dbfdb5cbbbd3f15709ef5918308c5400839cedf66f3bcb97af48f9b0de986571",
+        "synth": {
+          "area": 39.368,
+          "depth": 4,
+          "delay_ps": 169.35,
+          "ff": 0
+        },
+        "alternate": {
+          "area": 39.368,
+          "delay_ps": 169.35
+        }
+      },
+      "candidate": {
+        "sha256": "d3e8dd960b2a4accd36727c07f757917166af822e71a61aa2bee29764fa03a0e",
+        "synth": {
+          "area": 33.25,
+          "depth": 4,
+          "delay_ps": 149.49,
+          "ff": 0
+        },
+        "alternate": {
+          "area": 33.25,
+          "delay_ps": 149.49
+        }
+      },
+      "reference": {
+        "sha256": "d3e8dd960b2a4accd36727c07f757917166af822e71a61aa2bee29764fa03a0e",
+        "synth": {
+          "area": 33.25,
+          "depth": 4,
+          "delay_ps": 149.49,
+          "ff": 0
+        },
+        "alternate": {
+          "area": 33.25,
+          "delay_ps": 149.49
+        }
+      },
+      "reference_gain": {
+        "synth": {
+          "area": 15.54054,
+          "delay_ps": 11.72719,
+          "cost": 0.687115721
+        },
+        "alternate": {
+          "area": 15.54054,
+          "delay_ps": 11.72719,
+          "cost": 0.687115721
+        },
+        "mean": {
+          "area": 15.54054,
+          "delay_ps": 11.72719,
+          "cost": 0.687115721
+        }
+      },
+      "gain": {
+        "synth": {
+          "area": 15.54054,
+          "delay_ps": 11.72719,
+          "cost": 0.687115721
+        },
+        "alternate": {
+          "area": 15.54054,
+          "delay_ps": 11.72719,
+          "cost": 0.687115721
+        },
+        "mean": {
+          "area": 15.54054,
+          "delay_ps": 11.72719,
+          "cost": 0.687115721
+        }
+      },
+      "elapsed_s": 9.72
+    },
+    {
+      "case": 2,
+      "top": "fp_rounding",
+      "original": {
+        "sha256": "1d42362b0d09e1fc16e12aab9dfee39583fb9af141fc363710e35c959cc16873",
+        "synth": {
+          "area": 92.036,
+          "depth": 12,
+          "delay_ps": 810.12,
+          "ff": 0
+        },
+        "alternate": {
+          "area": 88.578,
+          "delay_ps": 851.97
+        }
+      },
+      "candidate": {
+        "sha256": "add70470c2e2bd48a869e74e9981a9cd039ee07b819fc098669fe0d3c99a2d16",
+        "synth": {
+          "area": 95.76,
+          "depth": 7,
+          "delay_ps": 522.35,
+          "ff": 0
+        },
+        "alternate": {
+          "area": 96.026,
+          "delay_ps": 568.78
+        }
+      },
+      "reference": {
+        "sha256": "add70470c2e2bd48a869e74e9981a9cd039ee07b819fc098669fe0d3c99a2d16",
+        "synth": {
+          "area": 95.76,
+          "depth": 7,
+          "delay_ps": 522.35,
+          "ff": 0
+        },
+        "alternate": {
+          "area": 96.026,
+          "delay_ps": 568.78
+        }
+      },
+      "reference_gain": {
+        "synth": {
+          "area": -4.04624,
+          "delay_ps": 35.5219,
+          "cost": 0.71366552
+        },
+        "alternate": {
+          "area": -8.40841,
+          "delay_ps": 33.23943,
+          "cost": 0.742323742
+        },
+        "mean": {
+          "area": -6.227325,
+          "delay_ps": 34.380665,
+          "cost": 0.7279946310000001
+        }
+      },
+      "gain": {
+        "synth": {
+          "area": -4.04624,
+          "delay_ps": 35.5219,
+          "cost": 0.71366552
+        },
+        "alternate": {
+          "area": -8.40841,
+          "delay_ps": 33.23943,
+          "cost": 0.742323742
+        },
+        "mean": {
+          "area": -6.227325,
+          "delay_ps": 34.380665,
+          "cost": 0.7279946310000001
+        }
+      },
+      "elapsed_s": 10.97
+    },
+    {
+      "case": 3,
+      "top": "fixed_point_subtractor",
+      "original": {
+        "sha256": "ec8a083638dbd36009fa8dea9ebcfc6e080c8bd781905576a597edb70857c7ca",
+        "synth": {
+          "area": 455.392,
+          "depth": 33,
+          "delay_ps": 1248.96,
+          "ff": 0
+        },
+        "alternate": {
+          "area": 458.318,
+          "delay_ps": 1246.57
+        }
+      },
+      "candidate": {
+        "sha256": "fc0dd9b770a0a5806fb94641b09edf7f31b3cf23c0e895f2a28eae9fe54a463f",
+        "synth": {
+          "area": 337.288,
+          "depth": 19,
+          "delay_ps": 1158.49,
+          "ff": 0
+        },
+        "alternate": {
+          "area": 337.288,
+          "delay_ps": 1158.49
+        }
+      },
+      "reference": {
+        "sha256": "fc0dd9b770a0a5806fb94641b09edf7f31b3cf23c0e895f2a28eae9fe54a463f",
+        "synth": {
+          "area": 337.288,
+          "depth": 19,
+          "delay_ps": 1158.49,
+          "ff": 0
+        },
+        "alternate": {
+          "area": 337.288,
+          "delay_ps": 1158.49
+        }
+      },
+      "reference_gain": {
+        "synth": {
+          "area": 25.93458,
+          "delay_ps": 7.24363,
+          "cost": 0.648596223
+        },
+        "alternate": {
+          "area": 26.40743,
+          "delay_ps": 7.06579,
+          "cost": 0.64676549
+        },
+        "mean": {
+          "area": 26.171005,
+          "delay_ps": 7.15471,
+          "cost": 0.6476808565000001
+        }
+      },
+      "gain": {
+        "synth": {
+          "area": 25.93458,
+          "delay_ps": 7.24363,
+          "cost": 0.648596223
+        },
+        "alternate": {
+          "area": 26.40743,
+          "delay_ps": 7.06579,
+          "cost": 0.64676549
+        },
+        "mean": {
+          "area": 26.171005,
+          "delay_ps": 7.15471,
+          "cost": 0.6476808565000001
+        }
+      },
+      "elapsed_s": 11.72
+    },
+    {
+      "case": 4,
+      "top": "div_16bit",
+      "original": {
+        "sha256": "29234fb08eb361ace4da727583d7b5f4bed2d1a164fdff4811f3657da0a3ed84",
+        "synth": {
+          "area": 806.778,
+          "depth": 82,
+          "delay_ps": 3091.72,
+          "ff": 0
+        },
+        "alternate": {
+          "area": 796.67,
+          "delay_ps": 3836.04
+        }
+      },
+      "candidate": {
+        "sha256": "66bda34a9fa37586ef6bb2ad9df0a2f268f2e1c03ac1223f0d4a237ce8ea0246",
+        "synth": {
+          "area": 609.406,
+          "depth": 69,
+          "delay_ps": 3173.99,
+          "ff": 0
+        },
+        "alternate": {
+          "area": 617.12,
+          "delay_ps": 2964.05
+        }
+      },
+      "reference": {
+        "sha256": "66bda34a9fa37586ef6bb2ad9df0a2f268f2e1c03ac1223f0d4a237ce8ea0246",
+        "synth": {
+          "area": 609.406,
+          "depth": 69,
+          "delay_ps": 3173.99,
+          "ff": 0
+        },
+        "alternate": {
+          "area": 617.12,
+          "delay_ps": 2964.05
+        }
+      },
+      "reference_gain": {
+        "synth": {
+          "area": 24.46423,
+          "delay_ps": -2.66098,
+          "cost": 0.685661801
+        },
+        "alternate": {
+          "area": 22.53756,
+          "delay_ps": 22.73151,
+          "cost": 0.619117643
+        },
+        "mean": {
+          "area": 23.500895,
+          "delay_ps": 10.035265,
+          "cost": 0.652389722
+        }
+      },
+      "gain": {
+        "synth": {
+          "area": 24.46423,
+          "delay_ps": -2.66098,
+          "cost": 0.685661801
+        },
+        "alternate": {
+          "area": 22.53756,
+          "delay_ps": 22.73151,
+          "cost": 0.619117643
+        },
+        "mean": {
+          "area": 23.500895,
+          "delay_ps": 10.035265,
+          "cost": 0.652389722
+        }
+      },
+      "elapsed_s": 14.11
+    },
+    {
+      "case": 5,
+      "top": "verified_accu",
+      "original": {
+        "sha256": "67067237d33fa00128ceb7f60c3139cc1daae46d5c4af1d3e0ba140e63846fa2",
+        "synth": {
+          "area": 153.748,
+          "depth": 11,
+          "delay_ps": 419.16,
+          "ff": 13
+        },
+        "alternate": {
+          "area": 153.482,
+          "delay_ps": 359.51
+        }
+      },
+      "candidate": {
+        "sha256": "4136590b86c9a806ff32c283024a97b40a1eb470db48436810dbd4e8f59412d3",
+        "synth": {
+          "area": 140.714,
+          "depth": 7,
+          "delay_ps": 326.78,
+          "ff": 13
+        },
+        "alternate": {
+          "area": 142.576,
+          "delay_ps": 282.68
+        }
+      },
+      "reference": {
+        "sha256": "f69bd3642d14808f033bc9d8a5100ea7b5247593d9d9800f9235aab4c2920592",
+        "synth": {
+          "area": 142.31,
+          "depth": 8,
+          "delay_ps": 287.48,
+          "ff": 13
+        },
+        "alternate": {
+          "area": 141.778,
+          "delay_ps": 309.33
+        }
+      },
+      "reference_gain": {
+        "synth": {
+          "area": 7.43945,
+          "delay_ps": 31.41521,
+          "cost": 0.668557134
+        },
+        "alternate": {
+          "area": 7.62565,
+          "delay_ps": 13.95789,
+          "cost": 0.719998089
+        },
+        "mean": {
+          "area": 7.5325500000000005,
+          "delay_ps": 22.68655,
+          "cost": 0.6942776115
+        }
+      },
+      "gain": {
+        "synth": {
+          "area": 8.47751,
+          "delay_ps": 22.03932,
+          "cost": 0.691494507
+        },
+        "alternate": {
+          "area": 7.10572,
+          "delay_ps": 21.37075,
+          "cost": 0.70035914
+        },
+        "mean": {
+          "area": 7.791615,
+          "delay_ps": 21.705035000000002,
+          "cost": 0.6959268235
+        }
+      },
+      "elapsed_s": 10.24
+    },
+    {
+      "case": 6,
+      "top": "LIFObuffer",
+      "original": {
+        "sha256": "5ee34c8a8e29aa89ced8dba30da4a48974bf25f6fe366e2e447ec095fe67bda9",
+        "synth": {
+          "area": 229.292,
+          "depth": 5,
+          "delay_ps": 314.15,
+          "ff": 25
+        },
+        "alternate": {
+          "area": 235.144,
+          "delay_ps": 235.92
+        }
+      },
+      "candidate": {
+        "sha256": "bc92f09d4aa05cdd65886d2b1fe724326034fbcd2b9201c11f5367418e0fd09c",
+        "synth": {
+          "area": 155.344,
+          "depth": 3,
+          "delay_ps": 91.23,
+          "ff": 20
+        },
+        "alternate": {
+          "area": 164.654,
+          "delay_ps": 133.25
+        }
+      },
+      "reference": {
+        "sha256": "70ceee16d836ee99999bf4af091bfc98f36f086075aa7cad1ecd4df239af6048",
+        "synth": {
+          "area": 155.344,
+          "depth": 3,
+          "delay_ps": 91.23,
+          "ff": 20
+        },
+        "alternate": {
+          "area": 164.654,
+          "delay_ps": 140.56
+        }
+      },
+      "reference_gain": {
+        "synth": {
+          "area": 32.25058,
+          "delay_ps": 70.95973,
+          "cost": 0.425867902
+        },
+        "alternate": {
+          "area": 29.97738,
+          "delay_ps": 40.42048,
+          "cost": 0.528851678
+        },
+        "mean": {
+          "area": 31.113979999999998,
+          "delay_ps": 55.690104999999996,
+          "cost": 0.47735979
+        }
+      },
+      "gain": {
+        "synth": {
+          "area": 32.25058,
+          "delay_ps": 70.95973,
+          "cost": 0.425867902
+        },
+        "alternate": {
+          "area": 29.97738,
+          "delay_ps": 43.51899,
+          "cost": 0.519556154
+        },
+        "mean": {
+          "area": 31.113979999999998,
+          "delay_ps": 57.23936,
+          "cost": 0.472712028
+        }
+      },
+      "elapsed_s": 11.06
+    },
+    {
+      "case": 7,
+      "top": "verified_adder_64bit",
+      "original": {
+        "sha256": "78ddd3f77dac5c273a906698773f19087d4a915c0a003857137188da4c26b8cb",
+        "synth": {
+          "area": 2428.048,
+          "depth": 18,
+          "delay_ps": 708.54,
+          "ff": 360
+        },
+        "alternate": {
+          "area": 2544.29,
+          "delay_ps": 672.0
+        }
+      },
+      "candidate": {
+        "sha256": "18115dec2624cd3cc70a0dc645e03fb252f4c332ea10a8fb58fcb3b63f7c9772",
+        "synth": {
+          "area": 1994.468,
+          "depth": 6,
+          "delay_ps": 268.82,
+          "ff": 281
+        },
+        "alternate": {
+          "area": 1994.202,
+          "delay_ps": 268.82
+        }
+      },
+      "reference": {
+        "sha256": "cc06972179949af4d22fa2915733af8be511b5fc152eb6e9b4f2fd0b4a2a3669",
+        "synth": {
+          "area": 1987.552,
+          "depth": 9,
+          "delay_ps": 390.62,
+          "ff": 272
+        },
+        "alternate": {
+          "area": 1988.616,
+          "delay_ps": 390.62
+        }
+      },
+      "reference_gain": {
+        "synth": {
+          "area": 18.14198,
+          "delay_ps": 44.86973,
+          "cost": 0.5746809
+        },
+        "alternate": {
+          "area": 21.84004,
+          "delay_ps": 41.87202,
+          "cost": 0.565183719
+        },
+        "mean": {
+          "area": 19.99101,
+          "delay_ps": 43.370875,
+          "cost": 0.5699323095
+        }
+      },
+      "gain": {
+        "synth": {
+          "area": 17.85714,
+          "delay_ps": 62.06001,
+          "cost": 0.524534254
+        },
+        "alternate": {
+          "area": 21.62049,
+          "delay_ps": 59.99702,
+          "cost": 0.511906472
+        },
+        "mean": {
+          "area": 19.738815000000002,
+          "delay_ps": 61.028515,
+          "cost": 0.518220363
+        }
+      },
+      "elapsed_s": 12.84
+    },
+    {
+      "case": 8,
+      "top": "verified_radix2_div",
+      "original": {
+        "sha256": "d0bb171e8b6b701ca34c40328e8ab1be03995b659726f9c98f88db00796918df",
+        "synth": {
+          "area": 440.762,
+          "depth": 14,
+          "delay_ps": 476.24,
+          "ff": 33
+        },
+        "alternate": {
+          "area": 456.988,
+          "delay_ps": 451.43
+        }
+      },
+      "candidate": {
+        "sha256": "1e5b045bf2ac8418f27ec8d27da8321adc225e517b097938f0e8ad1fe7a6f601",
+        "synth": {
+          "area": 387.03,
+          "depth": 9,
+          "delay_ps": 440.93,
+          "ff": 31
+        },
+        "alternate": {
+          "area": 387.03,
+          "delay_ps": 440.93
+        }
+      },
+      "reference": {
+        "sha256": "1e5b045bf2ac8418f27ec8d27da8321adc225e517b097938f0e8ad1fe7a6f601",
+        "synth": {
+          "area": 387.03,
+          "depth": 9,
+          "delay_ps": 440.93,
+          "ff": 31
+        },
+        "alternate": {
+          "area": 387.03,
+          "delay_ps": 440.93
+        }
+      },
+      "reference_gain": {
+        "synth": {
+          "area": 12.19071,
+          "delay_ps": 7.41433,
+          "cost": 0.716803483
+        },
+        "alternate": {
+          "area": 15.3085,
+          "delay_ps": 2.32594,
+          "cost": 0.716479683
+        },
+        "mean": {
+          "area": 13.749604999999999,
+          "delay_ps": 4.870134999999999,
+          "cost": 0.7166415829999999
+        }
+      },
+      "gain": {
+        "synth": {
+          "area": 12.19071,
+          "delay_ps": 7.41433,
+          "cost": 0.716803483
+        },
+        "alternate": {
+          "area": 15.3085,
+          "delay_ps": 2.32594,
+          "cost": 0.716479683
+        },
+        "mean": {
+          "area": 13.749604999999999,
+          "delay_ps": 4.870134999999999,
+          "cost": 0.7166415829999999
+        }
+      },
+      "elapsed_s": 8.94
+    }
+  ]
+}

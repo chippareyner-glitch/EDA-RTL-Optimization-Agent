@@ -20,9 +20,9 @@ def digest(s):
     return sha256(s.encode()).hexdigest()
 
 
-def render(r):
+def render(r, families=FAMILIES):
     name = r["family"]
-    if name not in FAMILIES:
+    if name not in families:
         raise ValueError(name)
     gen = importlib.import_module(name)
     s = gen.build(*r["params"])
@@ -31,17 +31,17 @@ def render(r):
     return s
 
 
-def audit(rows):
-    hashes = {name: set() for name in FAMILIES}
+def audit(rows, families=FAMILIES, folder=STA / "l6"):
+    hashes = {name: set() for name in families}
     for r in rows:
-        render(r)
+        render(r, families)
         records = hashes[r["family"]]
         if r["hash"] in records:
             raise ValueError(f"Duplicate candidate in {r['family']}")
         records.add(r["hash"])
     for name, records in hashes.items():
         gen = importlib.import_module(name)
-        if Path(gen.__file__).parent != STA / "l6":
+        if Path(gen.__file__).parent != folder:
             raise ValueError(f"Conflicting module name {name}")
         expected = {digest(s) for _, s in gen.generate()}
         if records != expected:
@@ -50,21 +50,21 @@ def audit(rows):
             )
 
 
-def export():
+def export(families=FAMILIES, folder=STA / "l6", out=OUT, archive=ARCHIVE):
     rows = []
-    for name in FAMILIES:
-        for r in prev.final4.read(OUT / name / "rows.jsonl"):
+    for name in families:
+        for r in prev.final4.read(out / name / "rows.jsonl"):
             if r["family"] != name:
                 raise ValueError(name)
             rows.append({k: r[k] for k in ("case", "family", "params", "hash", "metrics")})
-    audit(rows)
-    rows.sort(key=lambda r: (r["case"], FAMILIES.index(r["family"]), r["hash"]))
-    ARCHIVE.write_text("".join(json.dumps(r, separators=(",", ":")) + "\n" for r in rows))
+    audit(rows, families, folder)
+    rows.sort(key=lambda r: (r["case"], families.index(r["family"]), r["hash"]))
+    archive.write_text("".join(json.dumps(r, separators=(",", ":")) + "\n" for r in rows))
 
 
-def catalog():
-    # Reuse independently verified L5 files for any tie, including the fallback parameters.
-    old = json.loads(prev.REPORT.read_text())
+def published(report, profile):
+    # Reuse independently verified files for ties, including the fallback parameters.
+    old = json.loads(report.read_text())
     for key in ("mapper", "flow_order", "liberty_sha256", "specify_sha256", "metrics"):
         if old[key] != REFERENCE[key]:
             raise ValueError(f"Protocol mismatch on {key}")
@@ -72,10 +72,12 @@ def catalog():
         i = r["case"]
         if r["original"] != REFERENCE["rows"][i - 1]["original"]:
             raise ValueError(f"Baseline drift for case {i}")
-        design = r[prev.PROFILE]
-        yield dict(
-            case=i, family=prev.PROFILE, params=[], hash=design["sha256"], metrics=design["flows"]
-        )
+        design = r[profile]
+        yield dict(case=i, family=profile, params=[], hash=design["sha256"], metrics=design["flows"])
+
+
+def catalog():
+    yield from published(prev.REPORT, prev.PROFILE)
     yield from prev.catalog()
     yield from prev.final4.read(ARCHIVE)
 
@@ -133,6 +135,36 @@ def rtl(r):
     return "\n".join(line.rstrip() for line in s.strip().splitlines()) + "\n"
 
 
+def publish(pool, write_rtl, profile, out, check):
+    pool = list(pool)
+    best = select(pool)
+    print(
+        len(pool),
+        "measurements,",
+        len({r["hash"] for r in pool}),
+        "distinct hashes,",
+        check_bounds(best),
+        "more bounded",
+    )
+    dest = out / profile
+    if not check:
+        dest.mkdir(exist_ok=True, parents=True)
+    scores = []
+    for i, r in enumerate(best, 1):
+        value = score(r["metrics"], baseline(i))
+        scores.append(value)
+        print(i, r["family"], r["params"], round(float(value), 6), r["metrics"])
+        path = dest / f"case{i}.v"
+        if check:
+            if path.read_text() != write_rtl(r):
+                raise ValueError(f"Changed RTL in {path}")
+        else:
+            path.write_text(write_rtl(r))
+    area, timing = map(mean, zip(*(gains(r["metrics"], baseline(r["case"])) for r in best)))
+    print(f"Mean reductions: area {float(area):.5f}%, delay {float(timing):.5f}%")
+    print(f"Mean weighted gain: {float(mean(scores)):.6f} pp")
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--export", action="store_true")
@@ -143,33 +175,8 @@ def main():
         export()
     elif args.check:
         audit(prev.final4.read(ARCHIVE))
-    pool = list(catalog())
-    best = select(pool)
-    print(
-        len(pool),
-        "measurements,",
-        len({r["hash"] for r in pool}),
-        "distinct hashes,",
-        check_bounds(best),
-        "more bounded",
-    )
-    dest = (args.out or (STA if args.check else OUT / "rebuilt")) / PROFILE
-    if not args.check:
-        dest.mkdir(exist_ok=True, parents=True)
-    scores = []
-    for i, r in enumerate(best, 1):
-        value = score(r["metrics"], baseline(i))
-        scores.append(value)
-        print(i, r["family"], r["params"], round(float(value), 6), r["metrics"])
-        path = dest / f"case{i}.v"
-        if args.check:
-            if path.read_text() != rtl(r):
-                raise ValueError(f"Changed RTL in {path}")
-        else:
-            path.write_text(rtl(r))
-    area, timing = map(mean, zip(*(gains(r["metrics"], baseline(r["case"])) for r in best)))
-    print(f"Mean reductions: area {float(area):.5f}%, delay {float(timing):.5f}%")
-    print(f"Mean weighted gain: {float(mean(scores)):.6f} pp")
+    out = args.out or (STA if args.check else OUT / "rebuilt")
+    publish(catalog(), rtl, PROFILE, out, args.check)
 
 
 if __name__ == "__main__":

@@ -73,7 +73,7 @@ def check_shifts(batch, hashes, path):
     subprocess.run(["vvp", executable], check=True)
 
 
-def preflight(name,folder=STA / "l6"):
+def preflight(name, folder=STA / "l6"):
     gen = importlib.import_module(name)
     if Path(gen.__file__).parent != folder:
         raise ValueError(f"Conflicting module name {name}")
