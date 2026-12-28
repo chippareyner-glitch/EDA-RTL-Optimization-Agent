@@ -140,3 +140,4 @@
 - [x] **L3** [八题逐流程约束搜索](experiments/limits/sta/l3/README.md)。面积优先版合并降幅 18.56% / 16.47%，两条综合流程面积均超过 18.5% 降幅。联合版 17.75% / 20.24%，仍未同时达到截图两项数字 [DONE: Codex]
 - [x] **L4** [关键路径优化与 28 种综合流程组合对照](experiments/limits/sta/l4/README.md)。l4_area 面积和延时平均降 18.56% / 20.18%，l4_compact 平均降 19.03% / 17.11%。五套各八题均通过等价验证，尚未同时达到截图的两项降幅 [DONE: Codex]
 - [x] **L5** [八题统一加权搜索与复测](experiments/limits/sta/l5/README.md)。l5_best 按面积 0.5、时序 0.3 计算平均收益 17.4845 个百分点，比 L4 最高值提高 1.2249 个百分点。八题功能验证均通过 [DONE: Codex]
+- [x] **L6** [八题统一加权搜索与流程敏感性分析](experiments/limits/sta/l6/README.md)。l6_best 平均收益 18.4634 个百分点，比 L5 提高 0.9788 个百分点，八题功能验证通过。28 种流程组合均高于 L5 [DONE: Codex]
