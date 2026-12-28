@@ -235,6 +235,21 @@ endmodule
         self.assertFalse(passed)
         self.assertIn("missing waveform", message)
 
+    def test_exhaustive_witness_shows_differing_bit_and_unknown(self):
+        self.require_yosys()
+        for expr, expected in [("a", "1"), ("a ? 1'bx : 1'b0", "x")]:
+            with self.subTest(expr=expr):
+                template = "module f(input a, output y); assign y = {}; endmodule"
+                self.gold.write_text(template.format(expr))
+                self.opt.write_text(template.format("1'b0"))
+                ok, msg = FormalChecker(timeout=15).verify(
+                    self.gold, self.opt, "f", self.work / f"witness_{expected}"
+                )
+                self.assertFalse(ok)
+                self.assertIn("a=1'b1", msg)
+                # Yosys versions use either the exhaustive or the SAT proof path.
+                self.assertRegex(msg, rf"gold=(?:1'b)?{expected}(?:, | vs )opt=(?:1'b)?0\b")
+
     def test_sat_counterexample_witness_reports_inputs_and_outputs(self):
         self.require_yosys()
         gold = "module f(input [1:0] a, output y, z); assign y = a[0] & a[1]; assign z = (a==2'b11) ? 1'bx : a[0]; endmodule"

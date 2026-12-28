@@ -418,7 +418,12 @@ def _try_exhaustive_comb_proof(work, ports, *, has_undef, dead_x_cleared, timeou
                     for pn in sorted(seen_p):
                         bits = "".join(str(seen_p[pn][k]) for k in sorted(seen_p[pn], reverse=True))
                         witness.append(f"{pn}={len(bits)}'b{bits}")
-                    wstr = f" (witness {', '.join(witness[:6])})" if witness else ""
+
+                    def output_bit(rail):
+                        value, unknown = rail if has_undef else (rail, 0)
+                        return "x" if (unknown >> bad_idx) & 1 else str((value >> bad_idx) & 1)
+
+                    wstr = f" (witness {', '.join(witness[:6])}, gold={output_bit(rm)}, opt={output_bit(cm)})"
                     kind = "4-state " if has_undef else ""
                     return False, f"Output mismatch in exhaustive {kind}2^{len(in_order)} proof on {p}[{bidx}]{wstr}"
         note = "; dead-X eliminated" if dead_x_cleared else ""
