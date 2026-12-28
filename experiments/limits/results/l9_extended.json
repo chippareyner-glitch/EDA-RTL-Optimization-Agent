@@ -1,0 +1,699 @@
+{
+  "synthetic": [
+    {
+      "top": "route_7_clear",
+      "mode": "short-carry-bypass",
+      "baseline": {
+        "area": 78.204,
+        "depth": 8,
+        "delay_ps": 306.78
+      },
+      "candidate": {
+        "area": 52.934,
+        "depth": 9,
+        "delay_ps": 509.14
+      },
+      "proof": "Exhaustive 2^14 bit-parallel proof verified out_word (default parameters).",
+      "original_sha256": "1e366db3011aff2ee0992341a9ba66df43c49620ece0cafc7a430ac29c0601d8",
+      "candidate_sha256": "5fb37f234bb9beaa9bfba81e46780a7fe2986392b2006befe2312cfa1542ecce",
+      "gain_pp": -3.63231,
+      "accepted_over_input": false
+    },
+    {
+      "top": "route_7_clear",
+      "mode": "map-carry-bypass",
+      "baseline": {
+        "area": 78.204,
+        "depth": 8,
+        "delay_ps": 306.78
+      },
+      "candidate": {
+        "area": 54.264,
+        "depth": 9,
+        "delay_ps": 485.56
+      },
+      "proof": "Exhaustive 2^14 bit-parallel proof verified out_word (default parameters).",
+      "original_sha256": "1e366db3011aff2ee0992341a9ba66df43c49620ece0cafc7a430ac29c0601d8",
+      "candidate_sha256": "397f78850975a6fe5166b121275ad1b9e9c6a5aa6ac7fee516cb27b4d1546347",
+      "gain_pp": -2.17676,
+      "accepted_over_input": false
+    },
+    {
+      "top": "route_7_keep",
+      "mode": "short-carry-bypass",
+      "baseline": {
+        "area": 60.914,
+        "depth": 7,
+        "delay_ps": 275.96
+      },
+      "candidate": {
+        "area": 46.816,
+        "depth": 9,
+        "delay_ps": 435.18
+      },
+      "proof": "Exhaustive 2^14 bit-parallel proof verified out_word (default parameters).",
+      "original_sha256": "5eb8f82c2853dc5b291c8fb656bfc9dc9f0f364cd500b054f683ccd852dc0bbf",
+      "candidate_sha256": "2898841a69418ccace8ad9702a0370f87e72e4ba07fe1849c6389a48b638951a",
+      "gain_pp": -5.73698,
+      "accepted_over_input": false
+    },
+    {
+      "top": "route_7_keep",
+      "mode": "map-carry-bypass",
+      "baseline": {
+        "area": 60.914,
+        "depth": 7,
+        "delay_ps": 275.96
+      },
+      "candidate": {
+        "area": 50.008,
+        "depth": 9,
+        "delay_ps": 510.57
+      },
+      "proof": "Exhaustive 2^14 bit-parallel proof verified out_word (default parameters).",
+      "original_sha256": "5eb8f82c2853dc5b291c8fb656bfc9dc9f0f364cd500b054f683ccd852dc0bbf",
+      "candidate_sha256": "0280f0855870dec9150e728e6d015f9842d0e93a432d831c576e55d867e60e32",
+      "gain_pp": -16.55282,
+      "accepted_over_input": false
+    },
+    {
+      "top": "route_12_clear",
+      "mode": "short-carry-bypass",
+      "baseline": {
+        "area": 142.31,
+        "depth": 13,
+        "delay_ps": 510.77
+      },
+      "candidate": {
+        "area": 119.168,
+        "depth": 11,
+        "delay_ps": 768.06
+      },
+      "proof": "Yosys SAT proved out_word (default parameters).",
+      "original_sha256": "00623cf92404df3b630af21d73ea0a9dd18c0b107fc40d25af0b9e73c910fe40",
+      "candidate_sha256": "b7de424b20bddf946794bf94170faa3569971e8c4447984d6bb95636ada615dc",
+      "gain_pp": -6.98105,
+      "accepted_over_input": false
+    },
+    {
+      "top": "route_12_clear",
+      "mode": "map-carry-bypass",
+      "baseline": {
+        "area": 142.31,
+        "depth": 13,
+        "delay_ps": 510.77
+      },
+      "candidate": {
+        "area": 123.69,
+        "depth": 11,
+        "delay_ps": 656.33
+      },
+      "proof": "Yosys SAT proved out_word (default parameters).",
+      "original_sha256": "00623cf92404df3b630af21d73ea0a9dd18c0b107fc40d25af0b9e73c910fe40",
+      "candidate_sha256": "4ba5d96a44541b9b06d7669c0f791872cffbbf7abe1f945c933fc923eb32e24e",
+      "gain_pp": -2.00739,
+      "accepted_over_input": false
+    },
+    {
+      "top": "route_12_keep",
+      "mode": "short-carry-bypass",
+      "baseline": {
+        "area": 124.488,
+        "depth": 11,
+        "delay_ps": 423.07
+      },
+      "candidate": {
+        "area": 111.188,
+        "depth": 10,
+        "delay_ps": 653.85
+      },
+      "proof": "Yosys SAT proved out_word (default parameters).",
+      "original_sha256": "54da85cf985bb7149de1ccb81ba645b1dc836d69a66afcfdbd34a2af1d87d5ee",
+      "candidate_sha256": "ef69f563a3bd807ab186804a69f45d56cb7b9537cefcbb03d7310973501abc85",
+      "gain_pp": -11.02279,
+      "accepted_over_input": false
+    },
+    {
+      "top": "route_12_keep",
+      "mode": "map-carry-bypass",
+      "baseline": {
+        "area": 124.488,
+        "depth": 11,
+        "delay_ps": 423.07
+      },
+      "candidate": {
+        "area": 102.676,
+        "depth": 10,
+        "delay_ps": 616.16
+      },
+      "proof": "Yosys SAT proved out_word (default parameters).",
+      "original_sha256": "54da85cf985bb7149de1ccb81ba645b1dc836d69a66afcfdbd34a2af1d87d5ee",
+      "candidate_sha256": "ee154ddc9b674b8fa46b529723dd39cd5d4232b6a887453385066430b9f88f8c",
+      "gain_pp": -4.93138,
+      "accepted_over_input": false
+    },
+    {
+      "top": "route_20_clear",
+      "mode": "short-carry-bypass",
+      "baseline": {
+        "area": 254.562,
+        "depth": 21,
+        "delay_ps": 753.15
+      },
+      "candidate": {
+        "area": 210.672,
+        "depth": 13,
+        "delay_ps": 989.17
+      },
+      "proof": "Yosys SAT proved out_word (default parameters).",
+      "original_sha256": "18738e659a8384678a428b69948f4c04fc50d7b03403e507006d5653e585f919",
+      "candidate_sha256": "8cdcac89df0751e28afa74b74a1b49175ff179ddc064e92e64625828fff7f57b",
+      "gain_pp": -0.78062,
+      "accepted_over_input": false
+    },
+    {
+      "top": "route_20_clear",
+      "mode": "map-carry-bypass",
+      "baseline": {
+        "area": 254.562,
+        "depth": 21,
+        "delay_ps": 753.15
+      },
+      "candidate": {
+        "area": 198.702,
+        "depth": 15,
+        "delay_ps": 1144.97
+      },
+      "proof": "Yosys SAT proved out_word (default parameters).",
+      "original_sha256": "18738e659a8384678a428b69948f4c04fc50d7b03403e507006d5653e585f919",
+      "candidate_sha256": "67fe9b494a90fd119e9e29ec3d9e27dd74d7adead06873aa497716ec7430787f",
+      "gain_pp": -4.63546,
+      "accepted_over_input": false
+    },
+    {
+      "top": "route_20_keep",
+      "mode": "short-carry-bypass",
+      "baseline": {
+        "area": 217.322,
+        "depth": 17,
+        "delay_ps": 637.85
+      },
+      "candidate": {
+        "area": 196.308,
+        "depth": 12,
+        "delay_ps": 875.97
+      },
+      "proof": "Yosys SAT proved out_word (default parameters).",
+      "original_sha256": "b4619a712eaafc4a3c802cf0bf51cf70dac2b9d6f56e75e8cfcdd0de193e40b8",
+      "candidate_sha256": "4990227134e9c5f057c1394f9ff865af59308fffea12753685e03dabbe30fc44",
+      "gain_pp": -6.36474,
+      "accepted_over_input": false
+    },
+    {
+      "top": "route_20_keep",
+      "mode": "map-carry-bypass",
+      "baseline": {
+        "area": 217.322,
+        "depth": 17,
+        "delay_ps": 637.85
+      },
+      "candidate": {
+        "area": 186.732,
+        "depth": 14,
+        "delay_ps": 890.51
+      },
+      "proof": "Yosys SAT proved out_word (default parameters).",
+      "original_sha256": "b4619a712eaafc4a3c802cf0bf51cf70dac2b9d6f56e75e8cfcdd0de193e40b8",
+      "candidate_sha256": "0a7d081945906a03b62540a1710c23dccb5fbf90f9f93c1d1bbe0900843b1b5d",
+      "gain_pp": -4.84541,
+      "accepted_over_input": false
+    },
+    {
+      "top": "route_28_clear",
+      "mode": "short-carry-bypass",
+      "baseline": {
+        "area": 371.336,
+        "depth": 29,
+        "delay_ps": 1026.97
+      },
+      "candidate": {
+        "area": 306.964,
+        "depth": 16,
+        "delay_ps": 1208.57
+      },
+      "proof": "Yosys SAT proved out_word (default parameters).",
+      "original_sha256": "07b83bb1b7985dd954dc1d71d979a9f9fef925983fefe78b04ffb125b244c1fa",
+      "candidate_sha256": "c5df99302398f5a1c838cfd6bcc46f46e97472e1b4220fc2b914120f463c90d1",
+      "gain_pp": 3.3627,
+      "accepted_over_input": false
+    },
+    {
+      "top": "route_28_clear",
+      "mode": "map-carry-bypass",
+      "baseline": {
+        "area": 371.336,
+        "depth": 29,
+        "delay_ps": 1026.97
+      },
+      "candidate": {
+        "area": 329.574,
+        "depth": 16,
+        "delay_ps": 1292.07
+      },
+      "proof": "Yosys SAT proved out_word (default parameters).",
+      "original_sha256": "07b83bb1b7985dd954dc1d71d979a9f9fef925983fefe78b04ffb125b244c1fa",
+      "candidate_sha256": "e77ba9860ef6067c59464c262100dc4d34972d62e589c23c262e2ad0f9895ce6",
+      "gain_pp": -2.12093,
+      "accepted_over_input": false
+    },
+    {
+      "top": "route_28_keep",
+      "mode": "short-carry-bypass",
+      "baseline": {
+        "area": 323.722,
+        "depth": 23,
+        "delay_ps": 842.4
+      },
+      "candidate": {
+        "area": 281.694,
+        "depth": 16,
+        "delay_ps": 1105.72
+      },
+      "proof": "Yosys SAT proved out_word (default parameters).",
+      "original_sha256": "d79b11489758a54cc43db79448ccfe54d759c8a0cfce645f60cc721a678deeb1",
+      "candidate_sha256": "95990b67af163806b3da9e4709a063b9997c3b038ebd2375cc9f1c9dad9a3cf0",
+      "gain_pp": -2.88612,
+      "accepted_over_input": false
+    },
+    {
+      "top": "route_28_keep",
+      "mode": "map-carry-bypass",
+      "baseline": {
+        "area": 323.722,
+        "depth": 23,
+        "delay_ps": 842.4
+      },
+      "candidate": {
+        "area": 289.408,
+        "depth": 15,
+        "delay_ps": 1148.27
+      },
+      "proof": "Yosys SAT proved out_word (default parameters).",
+      "original_sha256": "d79b11489758a54cc43db79448ccfe54d759c8a0cfce645f60cc721a678deeb1",
+      "candidate_sha256": "dad5162fa0665a227b9076a7d4ec37927a66501011aef5240afeb09be1836d59",
+      "gain_pp": -5.59289,
+      "accepted_over_input": false
+    },
+    {
+      "top": "route_36_clear",
+      "mode": "short-carry-bypass",
+      "baseline": {
+        "area": 490.504,
+        "depth": 37,
+        "delay_ps": 1352.67
+      },
+      "candidate": {
+        "area": 383.572,
+        "depth": 26,
+        "delay_ps": 1473.48
+      },
+      "proof": "Yosys SAT proved out_word (default parameters).",
+      "original_sha256": "c0f5e2c2fb3aa252e2232a0878b220ad35dfe66b1890f290d6a9ee9077015b13",
+      "candidate_sha256": "949320c2846dceee81fe15b66234014bb426bd8203d393360fba9f69b123bd8e",
+      "gain_pp": 8.22085,
+      "accepted_over_input": false
+    },
+    {
+      "top": "route_36_clear",
+      "mode": "map-carry-bypass",
+      "baseline": {
+        "area": 490.504,
+        "depth": 37,
+        "delay_ps": 1352.67
+      },
+      "candidate": {
+        "area": 381.976,
+        "depth": 24,
+        "delay_ps": 1615.84
+      },
+      "proof": "Yosys SAT proved out_word (default parameters).",
+      "original_sha256": "c0f5e2c2fb3aa252e2232a0878b220ad35dfe66b1890f290d6a9ee9077015b13",
+      "candidate_sha256": "4dbf5349fbced3de375667ddbafd6f65cb6dc7d0b40185597292f5d1c71585e2",
+      "gain_pp": 5.22623,
+      "accepted_over_input": false
+    },
+    {
+      "top": "route_36_keep",
+      "mode": "short-carry-bypass",
+      "baseline": {
+        "area": 421.344,
+        "depth": 30,
+        "delay_ps": 1092.23
+      },
+      "candidate": {
+        "area": 363.888,
+        "depth": 25,
+        "delay_ps": 1551.66
+      },
+      "proof": "Yosys SAT proved out_word (default parameters).",
+      "original_sha256": "6f250265ea3b17b6348702ae2a1f0b5175a2f17ccc95a3af957260b28c5db4a9",
+      "candidate_sha256": "2f21f8b3aab9e821b61f1420e3a07652aa5c98fe63541590cc2131c2b3737098",
+      "gain_pp": -5.80086,
+      "accepted_over_input": false
+    },
+    {
+      "top": "route_36_keep",
+      "mode": "map-carry-bypass",
+      "baseline": {
+        "area": 421.344,
+        "depth": 30,
+        "delay_ps": 1092.23
+      },
+      "candidate": {
+        "area": 360.962,
+        "depth": 23,
+        "delay_ps": 1591.72
+      },
+      "proof": "Yosys SAT proved out_word (default parameters).",
+      "original_sha256": "6f250265ea3b17b6348702ae2a1f0b5175a2f17ccc95a3af957260b28c5db4a9",
+      "candidate_sha256": "ad1b43a4fa2fbe834db74fb3ebe59a29cc4f0ca81347203f22e2e9fc46dcd67c",
+      "gain_pp": -6.55396,
+      "accepted_over_input": false
+    },
+    {
+      "top": "route_16_clear",
+      "mode": "short-carry-bypass",
+      "baseline": {
+        "area": 196.042,
+        "depth": 17,
+        "delay_ps": 638.91
+      },
+      "candidate": {
+        "area": 162.26,
+        "depth": 12,
+        "delay_ps": 936.13
+      },
+      "proof": "Yosys SAT proved out_word (default parameters).",
+      "original_sha256": "bcbfb247caf7ecd8805b5edc2ec5446936d8aae00a78dccb72429782e0ee8f39",
+      "candidate_sha256": "c057aebb08524a31872389f7cf40e464d4138cf2fa4dfdae4228f68fb9c1f109",
+      "gain_pp": -5.33995,
+      "accepted_over_input": false
+    },
+    {
+      "top": "route_16_clear",
+      "mode": "map-carry-bypass",
+      "baseline": {
+        "area": 196.042,
+        "depth": 17,
+        "delay_ps": 638.91
+      },
+      "candidate": {
+        "area": 160.398,
+        "depth": 14,
+        "delay_ps": 965.57
+      },
+      "proof": "Yosys SAT proved out_word (default parameters).",
+      "original_sha256": "bcbfb247caf7ecd8805b5edc2ec5446936d8aae00a78dccb72429782e0ee8f39",
+      "candidate_sha256": "526351b22d96df0d7bdd20ff27d77cab878edb8b5fbfa67908a8fc49c643422d",
+      "gain_pp": -6.2474,
+      "accepted_over_input": false
+    },
+    {
+      "top": "route_16_keep",
+      "mode": "short-carry-bypass",
+      "baseline": {
+        "area": 167.048,
+        "depth": 13,
+        "delay_ps": 575.67
+      },
+      "candidate": {
+        "area": 152.418,
+        "depth": 11,
+        "delay_ps": 812.25
+      },
+      "proof": "Yosys SAT proved out_word (default parameters).",
+      "original_sha256": "d3d3844e64ceee42e8f06b4b622b6ef858a2ee945aea4d8fce7a84dfb2f54da8",
+      "candidate_sha256": "c9bcd5bbb79439e5052938472f7ab4986c085d3951117d8a4990c67f36682786",
+      "gain_pp": -7.94996,
+      "accepted_over_input": false
+    },
+    {
+      "top": "route_16_keep",
+      "mode": "map-carry-bypass",
+      "baseline": {
+        "area": 167.048,
+        "depth": 13,
+        "delay_ps": 575.67
+      },
+      "candidate": {
+        "area": 150.024,
+        "depth": 13,
+        "delay_ps": 787.81
+      },
+      "proof": "Yosys SAT proved out_word (default parameters).",
+      "original_sha256": "d3d3844e64ceee42e8f06b4b622b6ef858a2ee945aea4d8fce7a84dfb2f54da8",
+      "candidate_sha256": "417415672e7f0f0e00a59773d31a0313cbdbd0077c739b7d98b8ba6f1ce48dff",
+      "gain_pp": -5.95975,
+      "accepted_over_input": false
+    },
+    {
+      "top": "route_24_clear",
+      "mode": "short-carry-bypass",
+      "baseline": {
+        "area": 308.028,
+        "depth": 25,
+        "delay_ps": 940.35
+      },
+      "candidate": {
+        "area": 255.626,
+        "depth": 14,
+        "delay_ps": 1166.93
+      },
+      "proof": "Yosys SAT proved out_word (default parameters).",
+      "original_sha256": "11a7231925a5a0002bffb0ef0255ed7394c13295cfa350c4a9a07065bccd81a0",
+      "candidate_sha256": "085224c85639036b4e8c90a7cb76a816ca0d9c38b715b309d4fc1a76eff900f3",
+      "gain_pp": 1.27746,
+      "accepted_over_input": false
+    },
+    {
+      "top": "route_24_clear",
+      "mode": "map-carry-bypass",
+      "baseline": {
+        "area": 308.028,
+        "depth": 25,
+        "delay_ps": 940.35
+      },
+      "candidate": {
+        "area": 283.822,
+        "depth": 15,
+        "delay_ps": 1218.13
+      },
+      "proof": "Yosys SAT proved out_word (default parameters).",
+      "original_sha256": "11a7231925a5a0002bffb0ef0255ed7394c13295cfa350c4a9a07065bccd81a0",
+      "candidate_sha256": "f240ea8c009cd12713655a52e1489256ffaca37bf8e23e2ae098c726055a3ff0",
+      "gain_pp": -4.93283,
+      "accepted_over_input": false
+    },
+    {
+      "top": "route_24_keep",
+      "mode": "short-carry-bypass",
+      "baseline": {
+        "area": 264.138,
+        "depth": 18,
+        "delay_ps": 703.82
+      },
+      "candidate": {
+        "area": 241.262,
+        "depth": 14,
+        "delay_ps": 1021.51
+      },
+      "proof": "Yosys SAT proved out_word (default parameters).",
+      "original_sha256": "dd2eb9ac8ee32601ac483095b6c0fa68ab548514115896b1777f5ed4bb02ee64",
+      "candidate_sha256": "6bdabb45c050bdaf9c4a8a2b6753390bc837f9c7efc98842f009734f831434f5",
+      "gain_pp": -9.21108,
+      "accepted_over_input": false
+    },
+    {
+      "top": "route_24_keep",
+      "mode": "map-carry-bypass",
+      "baseline": {
+        "area": 264.138,
+        "depth": 18,
+        "delay_ps": 703.82
+      },
+      "candidate": {
+        "area": 233.548,
+        "depth": 14,
+        "delay_ps": 981.57
+      },
+      "proof": "Yosys SAT proved out_word (default parameters).",
+      "original_sha256": "dd2eb9ac8ee32601ac483095b6c0fa68ab548514115896b1777f5ed4bb02ee64",
+      "candidate_sha256": "44c23622f73fae085bc00511b4f6120116fc686998d772ca6fabe8a0ce6d6426",
+      "gain_pp": -6.04843,
+      "accepted_over_input": false
+    },
+    {
+      "top": "route_32_clear",
+      "mode": "short-carry-bypass",
+      "baseline": {
+        "area": 417.886,
+        "depth": 33,
+        "delay_ps": 1170.47
+      },
+      "candidate": {
+        "area": 341.544,
+        "depth": 22,
+        "delay_ps": 1174.15
+      },
+      "proof": "Yosys SAT proved out_word (default parameters).",
+      "original_sha256": "5e65d17feec13f0d1b349d45d6d3cf5058c68200e3130cafd6d165478ba74aaf",
+      "candidate_sha256": "28f80188eb07903c637a6a8fd14cf3878b301f912f2f6406064f821644553111",
+      "gain_pp": 9.03999,
+      "accepted_over_input": false
+    },
+    {
+      "top": "route_32_clear",
+      "mode": "map-carry-bypass",
+      "baseline": {
+        "area": 417.886,
+        "depth": 33,
+        "delay_ps": 1170.47
+      },
+      "candidate": {
+        "area": 341.81,
+        "depth": 18,
+        "delay_ps": 1014.3
+      },
+      "proof": "Yosys SAT proved out_word (default parameters).",
+      "original_sha256": "5e65d17feec13f0d1b349d45d6d3cf5058c68200e3130cafd6d165478ba74aaf",
+      "candidate_sha256": "2d6c602af94b86e111ce1e81ac44bc1aaaba25e830771f6c3fcf8e316456aeea",
+      "gain_pp": 13.10523,
+      "accepted_over_input": true
+    },
+    {
+      "top": "route_32_keep",
+      "mode": "short-carry-bypass",
+      "baseline": {
+        "area": 355.908,
+        "depth": 32,
+        "delay_ps": 976.09
+      },
+      "candidate": {
+        "area": 322.126,
+        "depth": 21,
+        "delay_ps": 1334.77
+      },
+      "proof": "Yosys SAT proved out_word (default parameters).",
+      "original_sha256": "160c521a972aa82b6d2715bd610aa32345e8677679cbbe60117e2fa4e8cb3d81",
+      "candidate_sha256": "9301857f53e6fe8973962391e063fe67976c18c3f7a742a8c4748a2869869390",
+      "gain_pp": -6.27809,
+      "accepted_over_input": false
+    },
+    {
+      "top": "route_32_keep",
+      "mode": "map-carry-bypass",
+      "baseline": {
+        "area": 355.908,
+        "depth": 32,
+        "delay_ps": 976.09
+      },
+      "candidate": {
+        "area": 323.988,
+        "depth": 18,
+        "delay_ps": 1303.14
+      },
+      "proof": "Yosys SAT proved out_word (default parameters).",
+      "original_sha256": "160c521a972aa82b6d2715bd610aa32345e8677679cbbe60117e2fa4e8cb3d81",
+      "candidate_sha256": "0ad569a6aa9cd305ce113c58a10a40dcf43c930fd55ee1ea31ecc3283520c478",
+      "gain_pp": -5.56753,
+      "accepted_over_input": false
+    }
+  ],
+  "agent": {
+    "before": {
+      "backend": "local",
+      "api_attempts": 0,
+      "source_sha256": "ec8a083638dbd36009fa8dea9ebcfc6e080c8bd781905576a597edb70857c7ca",
+      "final_sha256": "849f3d24e275d36e530f12e05a88de8190ed347fb3da6f4a893dd69e63df37ee",
+      "baseline": {
+        "area": 455.392,
+        "depth": 33,
+        "delay_ps": 1248.96
+      },
+      "final": {
+        "area": 442.092,
+        "depth": 30,
+        "delay_ps": 1116.39
+      },
+      "final_checks": {
+        "formal": "Yosys SAT proved c (default parameters; dead-X eliminated).",
+        "simulation": "[PASS] Port 'c': match across 2000 transition times"
+      },
+      "gain_pp": 4.64461,
+      "rule": []
+    },
+    "after": {
+      "backend": "local",
+      "api_attempts": 0,
+      "source_sha256": "ec8a083638dbd36009fa8dea9ebcfc6e080c8bd781905576a597edb70857c7ca",
+      "final_sha256": "9804a848294acb7622b8f1107511364e9c5dbdebe2dbf43bf255f6102e89809e",
+      "baseline": {
+        "area": 455.392,
+        "depth": 33,
+        "delay_ps": 1248.96
+      },
+      "final": {
+        "area": 341.81,
+        "depth": 18,
+        "delay_ps": 1014.3
+      },
+      "final_checks": {
+        "formal": "Yosys SAT proved c (default parameters; dead-X eliminated).",
+        "simulation": "[PASS] Port 'c': match across 2000 transition times"
+      },
+      "gain_pp": 18.10732,
+      "rule": [
+        {
+          "source": "share-carry-borrow",
+          "accepted": true,
+          "verified": true,
+          "metrics": {
+            "area": 345.534,
+            "depth": 18,
+            "delay_ps": 1094.33
+          }
+        },
+        {
+          "source": "share-borrow-compare",
+          "accepted": false,
+          "verified": false,
+          "metrics": {
+            "area": 433.58,
+            "depth": 30,
+            "delay_ps": 1072.25
+          }
+        },
+        {
+          "source": "short-carry-bypass",
+          "accepted": false,
+          "verified": false,
+          "metrics": {
+            "area": 341.544,
+            "depth": 22,
+            "delay_ps": 1174.15
+          }
+        },
+        {
+          "source": "map-carry-bypass",
+          "accepted": true,
+          "verified": true,
+          "metrics": {
+            "area": 341.81,
+            "depth": 18,
+            "delay_ps": 1014.3
+          }
+        }
+      ]
+    }
+  }
+}

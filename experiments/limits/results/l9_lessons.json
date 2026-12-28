@@ -1,0 +1,441 @@
+[
+  {
+    "family": "grain3",
+    "case": 3,
+    "hypothesis": "逐位选择比较输入的极性和传播信号，测试四位周期是否限制了比较器的布线选择。",
+    "guard": "只有异号才使用比较结果。输入位不同时 A 等于 B 的反相，同号和零值符号仍需另验。",
+    "trials": 397,
+    "above_l8": 1,
+    "prior_pp": 23.553734,
+    "best_pp": 23.596868,
+    "delta_pp": 0.043134,
+    "area_change": 1.197,
+    "delay_change": -11.5,
+    "reductions": [
+      22.972973,
+      40.367937
+    ],
+    "candidate": "501827570efb28c02dc437a44bced0ba8637a5f87bbd2dcca1d368d875879556",
+    "params": [
+      13,
+      182476,
+      1077936192,
+      3,
+      0
+    ],
+    "decision": "retain_for_proof",
+    "guidance": "在得分较高的掩码附近翻转单个输入，核对比较与幅值路径的相互影响。",
+    "previous_best": "l8_best",
+    "incremental_pp": 0.043134,
+    "retained": "grain3"
+  },
+  {
+    "family": "local7",
+    "case": 7,
+    "hypothesis": "固定八个局部和和跨块修正方式，改变块内进位的断点、生成项及传播路径。",
+    "guard": "每个局部和都要保留最高进位。传播项若由寄存器保存，必须与局部和来自同一拍。",
+    "trials": 265,
+    "above_l8": 35,
+    "prior_pp": 27.575889,
+    "best_pp": 28.207006,
+    "delta_pp": 0.631117,
+    "area_change": -5.985,
+    "delay_change": -21.0,
+    "reductions": [
+      17.382536,
+      65.052462
+    ],
+    "candidate": "706f70d964bbe549680327b96882e28c12fe46b91ac4d0e4f3ab6808c3d9d93d",
+    "params": [
+      5,
+      3,
+      1,
+      110,
+      2,
+      0,
+      3,
+      15,
+      16
+    ],
+    "decision": "retain_for_proof",
+    "guidance": "锁定块内进位形状，再看跨块选择器是否成为最长路径。",
+    "previous_best": "l8_best",
+    "incremental_pp": 0.631117,
+    "retained": "local7"
+  },
+  {
+    "family": "pick7",
+    "case": 7,
+    "hypothesis": "在第五位合并三位局部进位，逐位改变选择器或与或门，联合调整块间传播掩码。",
+    "guard": "选择器旁路使用独占传播条件，不能替换为两输入按位或的归约。",
+    "trials": 314,
+    "above_l8": 92,
+    "prior_pp": 27.575889,
+    "best_pp": 28.327441,
+    "delta_pp": 0.751552,
+    "area_change": -3.591,
+    "delay_change": -28.0,
+    "reductions": [
+      17.284422,
+      65.617433
+    ],
+    "candidate": "39031f86b4c3499e9eb4329e55915e93fee17925cfb575ee31b0cc1cc2165881",
+    "params": [
+      7,
+      3,
+      1,
+      110,
+      2,
+      0,
+      3,
+      15,
+      16
+    ],
+    "decision": "retain_for_proof",
+    "guidance": "局部进位的分组与位级原语存在交互，要在分组变化后重跑一次位级选择。",
+    "previous_best": "local7",
+    "incremental_pp": 0.120435,
+    "retained": "pick7"
+  },
+  {
+    "family": "skipcmp3",
+    "case": 3,
+    "hypothesis": "只在少数进位边界改变前缀跨度，降低比较器和幅值数据在同一位上的负载。",
+    "guard": "旁路的条件为整段传播，首段和尾段仍需逐位处理。",
+    "trials": 338,
+    "above_l8": 0,
+    "prior_pp": 23.553734,
+    "best_pp": 22.722433,
+    "delta_pp": -0.831301,
+    "area_change": 6.517,
+    "delay_change": 5.0,
+    "reductions": [
+      21.744472,
+      39.500657
+    ],
+    "candidate": "241082c544dde0af1faae2266ca639bb8ea87c9b8db4252249ecbb123d9ea509",
+    "params": [
+      [
+        3,
+        4,
+        4,
+        4,
+        4,
+        4,
+        5
+      ],
+      14,
+      8,
+      8,
+      0,
+      3
+    ],
+    "decision": "keep_l8",
+    "guidance": "不再扩大分组搜索，转向控制或符号路径的结构变化。",
+    "previous_best": "grain3",
+    "incremental_pp": -0.874435,
+    "retained": "grain3"
+  },
+  {
+    "family": "split5",
+    "case": 5,
+    "hypothesis": "最高两位只依赖前值和末段进位。利用进位有效蕴含保留，尝试将保留使能推迟到高位运算之后。",
+    "guard": "仅在非零进位蕴含 retain 时能后移门控。保留输入无效拍、输出脉冲和异步复位的逐拍语义。",
+    "trials": 411,
+    "above_l8": 0,
+    "prior_pp": 16.575786,
+    "best_pp": 16.575786,
+    "delta_pp": 0.0,
+    "area_change": 0.0,
+    "delay_change": 0.0,
+    "reductions": [
+      12.878788,
+      33.787973
+    ],
+    "candidate": "13da7b9ec0d0f3909990839e045b0f3daf87672ffce155ee9f33272842ae2246",
+    "params": [
+      222,
+      94,
+      152,
+      3,
+      2,
+      2,
+      0,
+      0
+    ],
+    "decision": "keep_l8",
+    "guidance": "保留原高位合成，下一轮应分析中间组的传播扇出。",
+    "previous_best": "l8_best",
+    "incremental_pp": 0.0,
+    "retained": "l8_best"
+  },
+  {
+    "family": "correct7",
+    "case": 7,
+    "hypothesis": "关键路径已移动到块内加一。改变加一前缀的分组及寄存器分配，观察两种映射的关键路径差异。",
+    "guard": "修正的输入是前一块的寄存进位。最后一块可能产生额外一位，须保留尾进位和无效拍输出保持。",
+    "trials": 236,
+    "above_l8": 7,
+    "prior_pp": 27.575889,
+    "best_pp": 28.235408,
+    "delta_pp": 0.659519,
+    "area_change": -1.463,
+    "delay_change": -26.0,
+    "reductions": [
+      17.197209,
+      65.456013
+    ],
+    "candidate": "cf46cadb18c62d431489b2071495d544ebec13210485932beebfb1bd1bd9f8ba",
+    "params": [
+      7,
+      3,
+      78,
+      15,
+      5,
+      0,
+      1,
+      112
+    ],
+    "decision": "retain_for_proof",
+    "guidance": "在优化局部加法后重新定位关键路径，按修正级的实测结果选择分段。",
+    "previous_best": "pick7",
+    "incremental_pp": -0.092032,
+    "retained": "pick7"
+  },
+  {
+    "family": "align3",
+    "case": 3,
+    "hypothesis": "固定高低比较切分，在已测最优邻域内逐条翻转比较器连接。",
+    "guard": "只有异号才使用比较结果。输入位不同时 A 等于 B 的反相，同号和零值符号仍需另验。",
+    "trials": 431,
+    "above_l8": 0,
+    "prior_pp": 23.553734,
+    "best_pp": 23.474478,
+    "delta_pp": -0.079256,
+    "area_change": -0.133,
+    "delay_change": 6.0,
+    "reductions": [
+      23.280098,
+      39.448095
+    ],
+    "candidate": "b0857af813b9e6dcc5bef4530ce70ee477d25a60974aeba3ab0cae2cc87681a9",
+    "params": [
+      13,
+      67291336,
+      1077936208,
+      3,
+      0
+    ],
+    "decision": "keep_l8",
+    "guidance": "逐位调整已无明显收益，停止这一邻域。",
+    "previous_best": "grain3",
+    "incremental_pp": -0.12239,
+    "retained": "grain3"
+  },
+  {
+    "family": "lanes1",
+    "case": 1,
+    "hypothesis": "各输出的共享高位选择负载不同，分别选择四项译码的分组和门控位置。",
+    "guard": "每组用 2048 种二值输入穷举。移位量达到数据边界时，余位必须补零。",
+    "trials": 564,
+    "above_l8": 0,
+    "prior_pp": 12.535613,
+    "best_pp": 12.535613,
+    "delta_pp": 0.0,
+    "area_change": 0.0,
+    "delay_change": 0.0,
+    "reductions": [
+      15.540541,
+      15.884477
+    ],
+    "candidate": "0b41ee31930f4812ae580e83952e38aaa3f740f46cce9d9b0859e8908ae4d089",
+    "params": [
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      47,
+      15,
+      0
+    ],
+    "decision": "keep_l8",
+    "guidance": "共享高位译码保持原分组，避免在四个输出行上笛卡尔积展开。",
+    "previous_best": "l8_best",
+    "incremental_pp": 0.0,
+    "retained": "l8_best"
+  },
+  {
+    "family": "tie2",
+    "case": 2,
+    "hypothesis": "最低位是零时单独处理最近偶数的半值，最低位是一时第一进位可以绕开判平局逻辑。",
+    "guard": "非法模式仍输出全 X，精确零与符号取原版语义，检查半值进位和最高位溢出。",
+    "trials": 375,
+    "above_l8": 24,
+    "prior_pp": 12.09322,
+    "best_pp": 12.338833,
+    "delta_pp": 0.245613,
+    "area_change": 0.798,
+    "delay_change": -20.0,
+    "reductions": [
+      -3.869048,
+      47.577855
+    ],
+    "candidate": "0ede1d1cb0ecfa566268e89a993791bff3dc3ed2eee9e9eb553e0ae5aa355a6e",
+    "params": [
+      8,
+      15,
+      6,
+      0,
+      2,
+      3,
+      2,
+      1
+    ],
+    "decision": "retain_for_proof",
+    "guidance": "拆开末位取舍与宽进位，在分组边界复用早到条件。",
+    "previous_best": "l8_best",
+    "incremental_pp": 0.245613,
+    "retained": "tie2"
+  },
+  {
+    "family": "stage4",
+    "case": 4,
+    "hypothesis": "将比较器在不等位可取任一等价输入的经验迁移到除法。除数跨九级共享，逐级调整低位比较器的选择输入。",
+    "guard": "比较仍从零进位起步，只在严格大于时选择差。相等、除零和九位试减的高位判定不可改动。",
+    "trials": 179,
+    "above_l8": 0,
+    "prior_pp": 13.760976,
+    "best_pp": 13.760976,
+    "delta_pp": 0.0,
+    "area_change": 0.0,
+    "delay_change": 0.0,
+    "reductions": [
+      21.010868,
+      10.851809
+    ],
+    "candidate": "0200bfeca31a1d5c37e76e0c339c0b4250fad21048ad30e6e9d0e738d18eeda3",
+    "params": [
+      [
+        8,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      0,
+      0
+    ],
+    "decision": "keep_l8",
+    "guidance": "保持逐级原比较，比较器输入极性的收益不能直接外推到除法器。",
+    "previous_best": "l8_best",
+    "incremental_pp": 0.0,
+    "retained": "l8_best"
+  },
+  {
+    "family": "refine2",
+    "case": 2,
+    "hypothesis": "最低位分支改变之后，重新比较首个进位、组传播、末组极性及局部异或。",
+    "guard": "非法模式仍输出全 X，精确零与符号取原版语义，检查半值进位和最高位溢出。",
+    "trials": 493,
+    "above_l8": 36,
+    "prior_pp": 12.09322,
+    "best_pp": 12.413237,
+    "delta_pp": 0.320018,
+    "area_change": 0.665,
+    "delay_change": -20.0,
+    "reductions": [
+      -3.720238,
+      47.577855
+    ],
+    "candidate": "0d303714998d333baad872f69f935d103d11360b33a0c350980103fd732779eb",
+    "params": [
+      8,
+      15,
+      6,
+      0,
+      0,
+      1,
+      2,
+      1,
+      0,
+      57344
+    ],
+    "decision": "retain_for_proof",
+    "guidance": "低位控制变化后，旧的分组最优点可能移动。将分组和舍入条件共同记录。",
+    "previous_best": "tie2",
+    "incremental_pp": 0.074405,
+    "retained": "refine2"
+  },
+  {
+    "family": "finaltap7",
+    "case": 7,
+    "hypothesis": "固定第七位旁路，在不同块上选择有利于局部和或有利于传播的实现。",
+    "guard": "每块产生相同位宽的和与原始进位，块间传播须独立于旁路实现。",
+    "trials": 210,
+    "above_l8": 64,
+    "prior_pp": 27.575889,
+    "best_pp": 28.327441,
+    "delta_pp": 0.751552,
+    "area_change": -3.591,
+    "delay_change": -28.0,
+    "reductions": [
+      17.284422,
+      65.617433
+    ],
+    "candidate": "18a8f621b7626515f13b60f6b8989a15a4713f9e2e144797f5f13d0ffda3f1ac",
+    "params": [
+      128,
+      46,
+      15,
+      16,
+      3,
+      2
+    ],
+    "decision": "retain_for_proof",
+    "guidance": "相邻块关键路径不一样，可以采用不对称实现并单独测量。",
+    "previous_best": "pick7",
+    "incremental_pp": 0.0,
+    "retained": "pick7"
+  },
+  {
+    "family": "dual2",
+    "case": 2,
+    "hypothesis": "在中段相邻位复用进位的基础上，再给高低两段分别开一小段复用窗口。",
+    "guard": "非法模式仍输出全 X，精确零与符号取原版语义，检查半值进位和最高位溢出。",
+    "trials": 447,
+    "above_l8": 39,
+    "prior_pp": 12.09322,
+    "best_pp": 12.413237,
+    "delta_pp": 0.320018,
+    "area_change": 0.665,
+    "delay_change": -20.0,
+    "reductions": [
+      -3.720238,
+      47.577855
+    ],
+    "candidate": "0132302dc058cdf6dc31e32f274dae75b959e3abb654ebe035f88a239388afa3",
+    "params": [
+      8,
+      15,
+      6,
+      0,
+      0,
+      1,
+      2,
+      1,
+      0,
+      57600
+    ],
+    "decision": "retain_for_proof",
+    "guidance": "优先在已有分组附近尝试短窗口，不要把所有位都强制换成同一种结构。",
+    "previous_best": "refine2",
+    "incremental_pp": 0.0,
+    "retained": "refine2"
+  }
+]

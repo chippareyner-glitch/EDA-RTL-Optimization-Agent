@@ -1,0 +1,142 @@
+{
+  "mapper": "Yosys 0.72+113 (git sha1 9e486d9dc, Release, Clang /usr/bin/clang++ 21.1.8)",
+  "liberty_sha256": "8d540a4d4cf6d09d27c87ad067857a9c0c2eeb023ab7a56e058cd3113db4e9b1",
+  "specify_sha256": {
+    "cell33": "32402d82be89e14a3f2b4f5c72b350162a5a82ba33568fbfe8c97744a42ed71d",
+    "33": "b1c7351f6b181cec8a1141ced148ce83efbe94cdeb2396642173ed961a7a47b1"
+  },
+  "flow_order": [
+    "synth",
+    "generic"
+  ],
+  "rows": {
+    "original": {
+      "sha256": "ec8a083638dbd36009fa8dea9ebcfc6e080c8bd781905576a597edb70857c7ca",
+      "flows": [
+        [
+          431.452,
+          1870,
+          1749
+        ],
+        [
+          434.644,
+          1935,
+          1789
+        ]
+      ],
+      "gain_pp": 0.0
+    },
+    "before": {
+      "sha256": "849f3d24e275d36e530f12e05a88de8190ed347fb3da6f4a893dd69e63df37ee",
+      "flows": [
+        [
+          445.816,
+          1878,
+          1741
+        ],
+        [
+          451.668,
+          1934,
+          1838
+        ]
+      ],
+      "gain_pp": -1.86723,
+      "proof": {
+        "stress": "equal magnitudes, zero wrap and sign ties",
+        "outputs": [
+          "c"
+        ],
+        "formal": "Yosys SAT proved c (default parameters; dead-X eliminated).",
+        "vcd_seeds_passed": [
+          "0xdeadbeef",
+          "0x12345678"
+        ],
+        "override": "N=24 SAT + simulation PASS"
+      }
+    },
+    "after": {
+      "sha256": "d38fecaeae7c286418c5bc04a6d3af9c0a911b9f2dd772affcf5100e2bc34ddb",
+      "flows": [
+        [
+          345.002,
+          1254,
+          1212
+        ],
+        [
+          343.938,
+          1298,
+          1277
+        ]
+      ],
+      "gain_pp": 20.106379,
+      "proof": {
+        "stress": "equal magnitudes, zero wrap and sign ties",
+        "outputs": [
+          "c"
+        ],
+        "formal": "Yosys SAT proved c (default parameters; dead-X eliminated).",
+        "vcd_seeds_passed": [
+          "0xdeadbeef",
+          "0x12345678"
+        ],
+        "override": "N=24 SAT + simulation PASS"
+      }
+    },
+    "share-carry-borrow": {
+      "sha256": "909b1a6fbad66e236ccf29267dc4f989009fa1d5801cee2e4b3f22b8590f79d3",
+      "flows": [
+        [
+          359.1,
+          1322,
+          1264
+        ],
+        [
+          342.342,
+          1335,
+          1322
+        ]
+      ],
+      "gain_pp": 18.556777,
+      "proof": {
+        "stress": "equal magnitudes, zero wrap and sign ties",
+        "outputs": [
+          "c"
+        ],
+        "formal": "Yosys SAT proved c (default parameters; dead-X eliminated).",
+        "vcd_seeds_passed": [
+          "0xdeadbeef",
+          "0x12345678"
+        ],
+        "override": "N=24 SAT + simulation PASS"
+      }
+    },
+    "share-borrow-compare": {
+      "sha256": "5976dde3f922bb6c24e2d1e1f970903322d474f446230e6dd913386e58968c7d",
+      "flows": [
+        [
+          421.61,
+          1847,
+          1721
+        ],
+        [
+          410.97,
+          2050,
+          1823
+        ]
+      ],
+      "gain_pp": 1.209528,
+      "proof": {
+        "stress": "equal magnitudes, zero wrap and sign ties",
+        "outputs": [
+          "c"
+        ],
+        "formal": "Yosys SAT proved c (default parameters; dead-X eliminated).",
+        "vcd_seeds_passed": [
+          "0xdeadbeef",
+          "0x12345678"
+        ],
+        "override": "N=24 SAT + simulation PASS"
+      }
+    }
+  }
+}
