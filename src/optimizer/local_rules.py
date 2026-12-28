@@ -444,6 +444,8 @@ NETLIST_RULES = [
 
 RTLIL_ARITH_RULES = [
     "shared-shift-decode",
+    "share-carry-borrow",
+    "share-borrow-compare",
     "native-multiplier",
     "mux-mul-share",
     "egglog-eqsat",

@@ -18,6 +18,16 @@ from src.optimizer.reflector import classify_failure
 
 # Concise, design-independent strategy descriptions + intrinsic tags for verified local transform labels.
 RULE_DESCRIPTIONS = {
+    "share-borrow-compare": (
+        ("mux_arith", "subtract", "compare", "add"),
+        "Compute both magnitudes in parallel and reuse the widened difference's borrow and an equality check.",
+        "A sign-controlled add/subtract path whose strict greater-than comparison selects the output sign.",
+    ),
+    "share-carry-borrow": (
+        ("mux_arith", "subtract", "compare", "add"),
+        "Share carry and borrow propagation using the operand XOR and bypass fully propagating groups.",
+        "Unsigned magnitude addition for opposite signs, subtraction for equal signs, verified sign routing.",
+    ),
     "shared-shift-decode": (
         ("mux", "shift"),
         "Decode two shift bits once and reuse upper selections across logical right-shift output banks.",

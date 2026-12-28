@@ -1497,8 +1497,9 @@ def generate_rtlil_candidate(source_for_elab, original_source, top, mode, work_d
     top = check_top(top)
     work = Path(work_dir)
     work.mkdir(parents=True, exist_ok=True)
-    # An earlier local rewrite may have changed the shift cone; match the original graph.
-    if mode == "shared-shift-decode":
+    # An earlier local rewrite may have changed the data path; match the original graph.
+    magnitude_mode = mode in ("share-carry-borrow", "share-borrow-compare")
+    if mode == "shared-shift-decode" or magnitude_mode:
         source_for_elab = original_source
     (work / "input.v").write_text(source_for_elab, encoding="utf-8")
     internal = f"{top}__mapped"
@@ -1511,6 +1512,15 @@ def generate_rtlil_candidate(source_for_elab, original_source, top, mode, work_d
         ports = shift_ports(original_source, top)
         doc = _elaborate(original_source, top, _KEEP_UNDEFINED, work, elaboration_cache)
         return shared_shift_decode(doc["modules"][top], *ports)
+
+    if magnitude_mode:
+        from src.optimizer.carry_borrow import candidate, ports_for_arithmetic
+
+        spec = ports_for_arithmetic(original_source, top)
+        doc = _elaborate(original_source, top, _KEEP_UNDEFINED, work, elaboration_cache)
+        return candidate(
+            doc["modules"][top], spec, original_source, top, parallel=mode == "share-borrow-compare"
+        )
 
     if mode == "native-multiplier":
         doc = _elaborate(source_for_elab, top, _KEEP_UNDEFINED, work, elaboration_cache)
