@@ -18,6 +18,11 @@ from src.optimizer.reflector import classify_failure
 
 # Concise, design-independent strategy descriptions + intrinsic tags for verified local transform labels.
 RULE_DESCRIPTIONS = {
+    "shared-shift-decode": (
+        ("mux", "shift"),
+        "Decode two shift bits once and reuse upper selections across logical right-shift output banks.",
+        "A fixed unsigned bus with binary control and verified zero fill, without rotation or sign extension.",
+    ),
     "shift-stage-order": (
         ("mux", "shift"),
         "Order variable barrel-shifter mux stages from smallest shift amount (1,2,4) upward to shorten mux decoding.",

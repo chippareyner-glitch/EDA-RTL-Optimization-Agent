@@ -1497,10 +1497,20 @@ def generate_rtlil_candidate(source_for_elab, original_source, top, mode, work_d
     top = check_top(top)
     work = Path(work_dir)
     work.mkdir(parents=True, exist_ok=True)
+    # An earlier local rewrite may have changed the shift cone; match the original graph.
+    if mode == "shared-shift-decode":
+        source_for_elab = original_source
     (work / "input.v").write_text(source_for_elab, encoding="utf-8")
     internal = f"{top}__mapped"
 
     abc_deepsyn_rc = ABC_DEEPSYN_RC
+
+    if mode == "shared-shift-decode":
+        from src.optimizer.shift_decode import shared_shift_decode, shift_ports
+
+        ports = shift_ports(original_source, top)
+        doc = _elaborate(original_source, top, _KEEP_UNDEFINED, work, elaboration_cache)
+        return shared_shift_decode(doc["modules"][top], *ports)
 
     if mode == "native-multiplier":
         doc = _elaborate(source_for_elab, top, _KEEP_UNDEFINED, work, elaboration_cache)

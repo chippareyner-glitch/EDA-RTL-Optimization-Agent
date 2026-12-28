@@ -443,6 +443,7 @@ NETLIST_RULES = [
 ]
 
 RTLIL_ARITH_RULES = [
+    "shared-shift-decode",
     "native-multiplier",
     "mux-mul-share",
     "egglog-eqsat",
