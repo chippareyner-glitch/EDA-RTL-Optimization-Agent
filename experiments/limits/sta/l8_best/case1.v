@@ -1,0 +1,33 @@
+module barrel_shifter(input [7:0] in, input [2:0] ctrl, output [7:0] out);
+    // The lower and upper output banks share the upper input selections.
+    wire s = ctrl[2];
+    wire d0 = ~(ctrl[0] | ctrl[1]);
+    wire n0 = ~d0;
+    wire d3 = ~(~ctrl[0] | ~ctrl[1]);
+    wire n3 = ~d3;
+    wire d1 = ~(~ctrl[0] | ctrl[1]);
+    wire n1 = ~d1;
+    wire d2 = ~(ctrl[0] | ~ctrl[1]);
+    wire n2 = ~d2;
+    wire l0 = ~((in[2] & d2) | (in[1] & d1));
+    (* keep *) wire h0 = ~(s | (in[3] & d3) | (in[0] & d0));
+    wire l1 = ~((in[3] & d2) | (in[2] & d1));
+    (* keep *) wire h1 = ~(s | (in[4] & d3) | (in[1] & d0));
+    wire l2 = ~((in[4] & d2) | (in[3] & d1));
+    (* keep *) wire h2 = ~(s | (in[5] & d3) | (in[2] & d0));
+    wire l3 = ~((in[5] & d2) | (in[4] & d1));
+    (* keep *) wire h3 = ~(s | (in[6] & d3) | (in[3] & d0));
+    wire pair = (ctrl[1] & in[7]) | (~ctrl[1] & in[5]);
+    wire z0 = ~((~ctrl[0] | pair) & (n0 | in[4]) & (n2 | in[6]));
+    assign out[4] = ~(s | z0);
+    assign out[0] = ~((l0 & h0) | (s & z0));
+    wire z1 = ~(n3 & (ctrl[0] | pair) & (n1 | in[6]));
+    assign out[5] = ~(s | z1);
+    assign out[1] = ~((l1 & h1) | (s & z1));
+    wire z2 = ~((d0 & in[6]) | (d1 & in[7]));
+    assign out[6] = ~(s | z2);
+    assign out[2] = ~((l2 & h2) | (s & z2));
+    wire z3 = ~((~n0 & in[7]));
+    assign out[7] = ~(s | z3);
+    assign out[3] = ~((l3 & h3) | (s & z3));
+endmodule

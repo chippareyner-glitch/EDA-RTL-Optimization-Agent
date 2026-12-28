@@ -1,0 +1,277 @@
+{
+  "synthetic": [
+    {
+      "top": "shift_8_operator",
+      "baseline": {
+        "area": 39.368,
+        "depth": 4,
+        "delay_ps": 169.12
+      },
+      "candidate": {
+        "area": 33.25,
+        "depth": 4,
+        "delay_ps": 149.49
+      },
+      "proof": "Exhaustive 2^11 bit-parallel proof verified dest (default parameters).",
+      "original_sha256": "3a610bc5d1077926916db6039361103170b45c50a324661138728b6e30ade8db",
+      "candidate_sha256": "2609540e7a8bb7122dcc229e332aafa45e815e9d85a1449edfd3f34087444650",
+      "gain_pp": 11.25241,
+      "accepted_over_input": true
+    },
+    {
+      "top": "shift_8_stages",
+      "baseline": {
+        "area": 39.368,
+        "depth": 4,
+        "delay_ps": 169.35
+      },
+      "candidate": {
+        "area": 33.25,
+        "depth": 4,
+        "delay_ps": 149.49
+      },
+      "proof": "Exhaustive 2^11 bit-parallel proof verified dest (default parameters).",
+      "original_sha256": "7e62330c86a7a7638d9ac05a68c969f9cf8c202d2471ed2316c099747e6ff42f",
+      "candidate_sha256": "fd0f63bc3f8c2bc30592ee9e5cd354cf575180278253d8a4ee8bffaff501daa4",
+      "gain_pp": 11.28843,
+      "accepted_over_input": true
+    },
+    {
+      "top": "shift_8_slices",
+      "baseline": {
+        "area": 39.102,
+        "depth": 4,
+        "delay_ps": 163.69
+      },
+      "candidate": {
+        "area": 33.25,
+        "depth": 4,
+        "delay_ps": 149.49
+      },
+      "proof": "Exhaustive 2^11 bit-parallel proof verified dest (default parameters).",
+      "original_sha256": "84318e16ebd70e9e2876cff2c6e441835192a544601ed9915bdedbd7dc68bc0b",
+      "candidate_sha256": "16a5fffd4a142e5fef69a2eb872586b9ee1308b8a2cd8cff108c6ec37d55cb8e",
+      "gain_pp": 10.08547,
+      "accepted_over_input": true
+    },
+    {
+      "top": "shift_16_operator",
+      "baseline": {
+        "area": 106.134,
+        "depth": 5,
+        "delay_ps": 226.14
+      },
+      "candidate": {
+        "area": 99.75,
+        "depth": 5,
+        "delay_ps": 189.23
+      },
+      "proof": "Yosys SAT proved dest (default parameters).",
+      "original_sha256": "59b97f2476dc5b26819d9e30508ebff497a953c0936aac11f6a5f4453af0ba9d",
+      "candidate_sha256": "2e4903e59f2ebe08a70ed36dbdfb3de4f5d6d19501c30f379f79d104bb8e0c4c",
+      "gain_pp": 7.90404,
+      "accepted_over_input": true
+    },
+    {
+      "top": "shift_16_stages",
+      "baseline": {
+        "area": 107.464,
+        "depth": 5,
+        "delay_ps": 228.41
+      },
+      "candidate": {
+        "area": 99.75,
+        "depth": 5,
+        "delay_ps": 189.23
+      },
+      "proof": "Yosys SAT proved dest (default parameters).",
+      "original_sha256": "4c9d97d165ebb160d16b3e61d73f85ffb300768152dd31ee11efd0d6721ec905",
+      "candidate_sha256": "c15491aa64ace55580a2ad16a84784f1bd82b82d1c4f4464fb406ba302dea43e",
+      "gain_pp": 8.73512,
+      "accepted_over_input": true
+    },
+    {
+      "top": "shift_16_slices",
+      "baseline": {
+        "area": 106.4,
+        "depth": 5,
+        "delay_ps": 230.18
+      },
+      "candidate": {
+        "area": 99.75,
+        "depth": 5,
+        "delay_ps": 189.23
+      },
+      "proof": "Yosys SAT proved dest (default parameters).",
+      "original_sha256": "7efbc75a7a58c226e83e517433e362c5e285d1b2ac41b6b49ffa03d8839f8d9c",
+      "candidate_sha256": "94dd814c0304ca98a2f189ad74dca724c53d8f8b343f787eb48f38c575aba2ad",
+      "gain_pp": 8.46213,
+      "accepted_over_input": true
+    },
+    {
+      "top": "shift_32_operator",
+      "baseline": {
+        "area": 269.192,
+        "depth": 6,
+        "delay_ps": 287.04
+      },
+      "candidate": {
+        "area": 254.03,
+        "depth": 6,
+        "delay_ps": 269.96
+      },
+      "proof": "Yosys SAT proved dest (default parameters).",
+      "original_sha256": "60d694f5362aa32d3d4861ce50d6dede1e93c604fb07235d86983e03eea61974",
+      "candidate_sha256": "8ea650c881328a4f823e12e36ffd20de017d601ee698b3aa7492a50b1ed0f6f7",
+      "gain_pp": 4.60132,
+      "accepted_over_input": true
+    },
+    {
+      "top": "shift_32_stages",
+      "baseline": {
+        "area": 272.916,
+        "depth": 6,
+        "delay_ps": 292.74
+      },
+      "candidate": {
+        "area": 254.03,
+        "depth": 6,
+        "delay_ps": 269.96
+      },
+      "proof": "Yosys SAT proved dest (default parameters).",
+      "original_sha256": "843226efa78e776b31afe4a001eb1854be80183040e792669151b340c233c59e",
+      "candidate_sha256": "98c5d2b427523753ecf13fcef0794a659eac1fe6ded34bd838f10d9bef34f4b1",
+      "gain_pp": 5.79453,
+      "accepted_over_input": true
+    },
+    {
+      "top": "shift_32_slices",
+      "baseline": {
+        "area": 273.98,
+        "depth": 6,
+        "delay_ps": 294.67
+      },
+      "candidate": {
+        "area": 254.03,
+        "depth": 6,
+        "delay_ps": 269.96
+      },
+      "proof": "Yosys SAT proved dest (default parameters).",
+      "original_sha256": "d0ae39941a8f23d836146092988ce8a2a0b7c8b2b0351902bd7d141b307817d6",
+      "candidate_sha256": "8c2db95fb4cc0ff63ad4f330391828d140e57f5025612cb487b701de42f8a9e5",
+      "gain_pp": 6.15647,
+      "accepted_over_input": true
+    },
+    {
+      "top": "shift_64_operator",
+      "baseline": {
+        "area": 651.7,
+        "depth": 7,
+        "delay_ps": 348.64
+      },
+      "candidate": {
+        "area": 617.652,
+        "depth": 6,
+        "delay_ps": 376.55
+      },
+      "proof": "Yosys SAT proved dest (default parameters).",
+      "original_sha256": "a34aec6ebe7bb634cfa3cdda5b318fb02c612767e47bababa019e714c431691f",
+      "candidate_sha256": "bb90da89fe35c0877940b796313de868425686058ce48ceda155a119badebf8e",
+      "gain_pp": 0.21063,
+      "accepted_over_input": false
+    },
+    {
+      "top": "shift_64_stages",
+      "baseline": {
+        "area": 662.074,
+        "depth": 7,
+        "delay_ps": 387.36
+      },
+      "candidate": {
+        "area": 617.652,
+        "depth": 6,
+        "delay_ps": 376.55
+      },
+      "proof": "Yosys SAT proved dest (default parameters).",
+      "original_sha256": "2b48d8de9827030b36461c700d36b06ea41e22645d46280d83bf8263f43c9d53",
+      "candidate_sha256": "2393dc5bfecf2a4f4d893643a4d69466157f93c6b0567c4f79a7317a1c2f2ab8",
+      "gain_pp": 4.19197,
+      "accepted_over_input": true
+    },
+    {
+      "top": "shift_64_slices",
+      "baseline": {
+        "area": 665.266,
+        "depth": 7,
+        "delay_ps": 352.23
+      },
+      "candidate": {
+        "area": 617.652,
+        "depth": 6,
+        "delay_ps": 376.55
+      },
+      "proof": "Yosys SAT proved dest (default parameters).",
+      "original_sha256": "e0152f6992592b463abbff69b35b7b8e450cc68aeb772a7e2aa8385130d14c3d",
+      "candidate_sha256": "293509c58fa06a7c26d5e3f41edb2784f4b83bda2b72cb363ffa8b2c2a237b3c",
+      "gain_pp": 1.50719,
+      "accepted_over_input": false
+    }
+  ],
+  "agent": {
+    "before": {
+      "backend": "local",
+      "api_attempts": 0,
+      "source_sha256": "dbfdb5cbbbd3f15709ef5918308c5400839cedf66f3bcb97af48f9b0de986571",
+      "final_sha256": "4917f3feec2a2709b0ce5a85e467ff7537b8be38a85c4c898c4b3a61b0ba27c8",
+      "baseline": {
+        "area": 39.368,
+        "depth": 4,
+        "delay_ps": 169.35
+      },
+      "final": {
+        "area": 37.506,
+        "depth": 4,
+        "delay_ps": 145.4
+      },
+      "final_checks": {
+        "formal": "Exhaustive 2^11 bit-parallel proof verified out (default parameters).",
+        "simulation": "[PASS] Port 'out': match across 1954 transition times"
+      },
+      "gain_pp": 6.60756,
+      "rule": []
+    },
+    "after": {
+      "backend": "local",
+      "api_attempts": 0,
+      "source_sha256": "dbfdb5cbbbd3f15709ef5918308c5400839cedf66f3bcb97af48f9b0de986571",
+      "final_sha256": "2c02c5b676802b54fe093360042e3694e1c493543cc26e0f1383db4ac4c58760",
+      "baseline": {
+        "area": 39.368,
+        "depth": 4,
+        "delay_ps": 169.35
+      },
+      "final": {
+        "area": 33.25,
+        "depth": 4,
+        "delay_ps": 149.49
+      },
+      "final_checks": {
+        "formal": "Exhaustive 2^11 bit-parallel proof verified out (default parameters).",
+        "simulation": "[PASS] Port 'out': match across 1963 transition times"
+      },
+      "gain_pp": 11.28843,
+      "rule": [
+        {
+          "source": "shared-shift-decode",
+          "accepted": true,
+          "verified": true,
+          "metrics": {
+            "area": 33.25,
+            "depth": 4,
+            "delay_ps": 149.49
+          }
+        }
+      ]
+    }
+  }
+}

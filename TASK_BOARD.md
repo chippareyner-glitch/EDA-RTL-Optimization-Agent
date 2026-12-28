@@ -142,3 +142,4 @@
 - [x] **L5** [八题统一加权搜索与复测](experiments/limits/sta/l5/README.md)。l5_best 按面积 0.5、时序 0.3 计算平均收益 17.4845 个百分点，比 L4 最高值提高 1.2249 个百分点。八题功能验证均通过 [DONE: Codex]
 - [x] **L6** [八题统一加权搜索与流程敏感性分析](experiments/limits/sta/l6/README.md)。l6_best 平均收益 18.4634 个百分点，比 L5 提高 0.9788 个百分点，八题功能验证通过。28 种流程组合均高于 L5 [DONE: Codex]
 - [x] **L7** [公开八题统一加权复测与八块流水加法器](experiments/limits/sta/l7/README.md)。l7_best 平均收益 18.6079 个百分点，较 L6 提高 0.1446，八题全部通过验证。28 种流程组合均超过 L6 [DONE: Codex]
+- [x] **L8** [Agent 经验与实测](experiments/limits/AGENT_PLAYBOOK.md)和[八题第八轮复验](experiments/limits/sta/l8/README.md)。接入通用共享译码规则，公开移位器本地 Agent 加权收益提高 4.6809 个百分点。独立双流程实验达到 18.8395，较 L7 提高 0.2316，八题验证通过 [DONE: Codex]
