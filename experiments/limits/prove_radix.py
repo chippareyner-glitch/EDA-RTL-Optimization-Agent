@@ -46,10 +46,19 @@ module div_miter(input clk,rst,input [7:0] x,y,input sign,valid,ready,output bad
     wire cold_ok = ({a,sa,ga,na} === 44'bx);
     wire warm_ok = ((^({a[16],sa,ga}) !== 1'bx) &&
                    ((live_a === 1'b0) || ((^na) !== 1'bx)));
+    // Strengthen the induction conclusion, with no additional assumptions.
+    // A live remainder is shifted once, a stalled one is already reduced.
+    // The source does not initialize the divisor on reset, but clears SR.
+    wire [7:0] rem = sa[15:8];
+    wire [8:0] magnitude = 9'd0 - na;
+    wire [8:0] limit = live_a ? {magnitude[7:0],1'b0} : magnitude;
+    wire range_ok = (rem === 8'd0) ||
+                    (((^na) !== 1'bx) && ((na == 0) ||
+                     ((na > 9'd256) && ({1'b0,rem} < limit))));
     assign bad = (a !== b) || (ca !== cb) || (sa !== sb) ||
                  (live_a !== live_b) || (live_a !== (|ca)) ||
                  (ga !== gb) || (na !== nb) ||
-                 !(cold ? cold_ok : (known_count && warm_ok));
+                 !(cold ? cold_ok : (known_count && warm_ok && range_ok));
 endmodule
 """
     (work / "div.v").write_text(ref + "\n" + cand + "\n" + miter)
@@ -71,7 +80,7 @@ tee -o clock.txt sat -verify -seq 5 -set-def-inputs -set-init-undef -prove bad 0
     run_yosys(script, work, name="div", timeout=60)
     assert "Induction step proven: SUCCESS!" in (work / "induction.txt").read_text()
     assert "SUCCESS!" in (work / "clock.txt").read_text()
-    return True, "Radix state relation and all outputs proved by SAT induction + 5-step clock BMC."
+    return True, "Radix state relation, remainder bounds and all outputs proved by SAT induction + 5-step clock BMC."
 
 
 if __name__ == "__main__":

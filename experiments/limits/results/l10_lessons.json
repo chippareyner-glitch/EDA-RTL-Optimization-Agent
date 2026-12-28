@@ -1,0 +1,674 @@
+[
+  {
+    "family": "tiers3",
+    "case": 3,
+    "hypothesis": "把幅值比较拆成三段并行，最高不相等段决定符号，晚到的和位用相邻位预测零值。",
+    "guard": "仅异号时比较影响输出，比较相等取第二符号。零预测只对模加为零的情形成立，保留参数回退。",
+    "trials": 372,
+    "above_l9": 1,
+    "prior_pp": 23.596868,
+    "best_pp": 23.942177,
+    "delta_pp": 0.34531,
+    "area_change": -3.059,
+    "delay_change": 0.5,
+    "reductions": [
+      23.679361,
+      40.341656
+    ],
+    "candidate": "c6723da05728a05b16e8a2f846c7ee2f4c9c0e5fe99276fa90951d6f989eeef5",
+    "params": [
+      12,
+      11,
+      1431655765,
+      1145307136,
+      0,
+      3,
+      9,
+      2
+    ],
+    "decision": "retain_for_proof",
+    "guidance": "减少优先选择链后，应联合复查分段边界和归零路径。",
+    "previous_best": "l9_best",
+    "incremental_pp": 0.34531,
+    "retained": "tiers3"
+  },
+  {
+    "family": "bias4",
+    "case": 4,
+    "hypothesis": "在九级前只计算一次 B 低段加一，严格大于改为与带溢出的阈值比较。",
+    "guard": "低段全一时比较必假。减法本身使用原 B，保留最高位强制试减、逐级截断及零除数掩码。",
+    "trials": 97,
+    "above_l9": 0,
+    "prior_pp": 13.760976,
+    "best_pp": 11.87889,
+    "delta_pp": -1.882087,
+    "area_change": -2.394,
+    "delay_change": 291.0,
+    "reductions": [
+      21.321373,
+      4.060677
+    ],
+    "candidate": "f31520df6fc839c9e7d3c326816056d1a76a38587bbe706eb52ec024b5f8b939",
+    "params": [
+      4,
+      2,
+      1,
+      3,
+      0,
+      1
+    ],
+    "decision": "keep_l9",
+    "guidance": "偏置只影响低段，额外的门和溢出控制未获益，停止扩展该参数。",
+    "previous_best": "l9_best",
+    "incremental_pp": -1.882087,
+    "retained": "l9_best"
+  },
+  {
+    "family": "pairs2",
+    "case": 2,
+    "hypothesis": "按位对或三位组共享进位反相输出，把异或分解成与下一进位共用的门。",
+    "guard": "借用下一进位仅适用于加一，最高位无后继，保留非法模式和参数语义。",
+    "trials": 480,
+    "above_l9": 0,
+    "prior_pp": 12.413237,
+    "best_pp": 12.413237,
+    "delta_pp": 0.0,
+    "area_change": 0.0,
+    "delay_change": 0.0,
+    "reductions": [
+      -3.720238,
+      47.577855
+    ],
+    "candidate": "00376c20d5b70cacdedfe282401cec520923a2ba4d9f133a99f77abb0a5bf57b",
+    "params": [
+      122880,
+      0,
+      0,
+      131072,
+      0,
+      0
+    ],
+    "decision": "keep_l9",
+    "guidance": "拆分异或易打断映射器对快速进位的合并，保留原来三位窗口。",
+    "previous_best": "l9_best",
+    "incremental_pp": 0.0,
+    "retained": "l9_best"
+  },
+  {
+    "family": "tap3",
+    "case": 3,
+    "hypothesis": "只改动三段比较器内少数决定位的输入及最高段门控，测试段内极性和进位选择的相互影响。",
+    "guard": "仅异号时比较影响输出，比较相等取第二符号。零预测只对模加为零的情形成立，保留参数回退。",
+    "trials": 237,
+    "above_l9": 5,
+    "prior_pp": 23.596868,
+    "best_pp": 23.942177,
+    "delta_pp": 0.34531,
+    "area_change": -3.059,
+    "delay_change": 0.5,
+    "reductions": [
+      23.679361,
+      40.341656
+    ],
+    "candidate": "d997f222d35162d60c52b45bc5df44630f614b840a8cbdeea3794b013852e0b5",
+    "params": [
+      12,
+      11,
+      1431655765,
+      1146355712,
+      0,
+      3,
+      9,
+      2
+    ],
+    "decision": "retain_for_proof",
+    "guidance": "保留三段选择并固定临界位的极性。",
+    "previous_best": "tiers3",
+    "incremental_pp": 0.0,
+    "retained": "tiers3"
+  },
+  {
+    "family": "zeroport6",
+    "case": 6,
+    "hypothesis": "出栈时将尚未使用的高槽清零，读端用单个占用位选中已弹出的字，去掉相邻两位的译码。",
+    "guard": "使能关闭要保留上次输出。复位清除参与直读的槽，弹出的字必须保留，FULL 在复位保持。",
+    "trials": 283,
+    "above_l9": 0,
+    "prior_pp": 29.280055,
+    "best_pp": 27.967148,
+    "delta_pp": -1.312907,
+    "area_change": 5.054,
+    "delay_change": 3.5,
+    "reductions": [
+      29.195804,
+      44.564153
+    ],
+    "candidate": "3fd9a2170b099148a85a63252ec1ae2fb4b1855551a6d8ba4949efa515853eb5",
+    "params": [
+      8,
+      15,
+      4,
+      0,
+      13,
+      96,
+      0
+    ],
+    "decision": "keep_l9",
+    "guidance": "空槽清零引入额外的写控制，改查占用标志的编码。",
+    "previous_best": "l9_best",
+    "incremental_pp": -1.312907,
+    "retained": "l9_best"
+  },
+  {
+    "family": "factor2",
+    "case": 2,
+    "hypothesis": "将进位条件化为 (r 或 m1·s) 与 (m0 异或 (~m1 或 sign))，把余数和方向并行计算。",
+    "guard": "非法模式仍输出全 X，精确零与符号取原版语义，检查半值进位和最高位溢出。",
+    "trials": 475,
+    "above_l9": 0,
+    "prior_pp": 12.413237,
+    "best_pp": 11.082654,
+    "delta_pp": -1.330584,
+    "area_change": 1.729,
+    "delay_change": 10.5,
+    "reductions": [
+      -5.654762,
+      46.366782
+    ],
+    "candidate": "00d703cb6305f32ce44ece28eceb48af325a350a2add110982ad54141ac4d8e8",
+    "params": [
+      8,
+      15,
+      6,
+      0,
+      7,
+      10,
+      0,
+      0,
+      57344
+    ],
+    "decision": "keep_l9",
+    "guidance": "方向和余数拆开未缩短总路径，不再调整同一表达式。",
+    "previous_best": "l9_best",
+    "incremental_pp": -1.330584,
+    "retained": "l9_best"
+  },
+  {
+    "family": "carryguard5",
+    "case": 5,
+    "hypothesis": "任意进位有效都说明当前在累加。让部分进位用原始输入独立计算，到组尾再合入活动状态。",
+    "guard": "加载、保持和累加的使能不同。空闲保留输出和最高两位，复位和第四拍的有效脉冲不能移动。",
+    "trials": 253,
+    "above_l9": 0,
+    "prior_pp": 16.575786,
+    "best_pp": 16.255675,
+    "delta_pp": -0.320111,
+    "area_change": -0.399,
+    "delay_change": 12.0,
+    "reductions": [
+      13.131313,
+      32.300062
+    ],
+    "candidate": "cc953b6de32dc8741d64f5313fc3d46713eaec5a48aab61033583e50a90a356d",
+    "params": [
+      4,
+      152,
+      1,
+      0,
+      94,
+      30
+    ],
+    "decision": "keep_l9",
+    "guidance": "早算的原始进位与半和失去共享，转向半和与和位的门级复用。",
+    "previous_best": "l9_best",
+    "incremental_pp": -0.320111,
+    "retained": "l9_best"
+  },
+  {
+    "family": "isolate8",
+    "case": 8,
+    "hypothesis": "被除数绝对值、取负除数、余数和商的取负逻辑分别接不同负载，独立选择判零前缀和控制注入位置。",
+    "guard": "输出修正使用实时 sign，输入仅在装载时采样。-128 和零必须模 256 回绕，保持复位、背压与中间输出。",
+    "trials": 249,
+    "above_l9": 0,
+    "prior_pp": 15.341031,
+    "best_pp": 14.751992,
+    "delta_pp": -0.589038,
+    "area_change": -2.926,
+    "delay_change": 29.5,
+    "reductions": [
+      11.823134,
+      29.468085
+    ],
+    "candidate": "38c0c45267c7cefba4dddf49529cf800e9edf5fa2863ab8e1385b7fea8f0436b",
+    "params": [
+      [
+        16,
+        3,
+        0,
+        3
+      ],
+      14,
+      0
+    ],
+    "decision": "keep_l9",
+    "guidance": "输出取负不在关键路径上，改动应放在试减或写回上。",
+    "previous_best": "l9_best",
+    "incremental_pp": -0.589038,
+    "retained": "l9_best"
+  },
+  {
+    "family": "launch8",
+    "case": 8,
+    "hypothesis": "把试减门控并入高低段进位生成网络，消去进位后到余数选择的一层逻辑。",
+    "guard": "复位优先，保持或装载时禁止试减。商只在 advance 和 finish 采样判定，末拍不可提前停止。",
+    "trials": 287,
+    "above_l9": 0,
+    "prior_pp": 15.341031,
+    "best_pp": 15.021314,
+    "delta_pp": -0.319716,
+    "area_change": 1.197,
+    "delay_change": 5.5,
+    "reductions": [
+      10.829862,
+      32.021277
+    ],
+    "candidate": "76f836663458e11eb05b65d7b27aec21c104d31094fcf30aafe17b576f656d51",
+    "params": [
+      3,
+      2,
+      0,
+      13,
+      3,
+      1
+    ],
+    "decision": "keep_l9",
+    "guidance": "把活动信号分别放进两段会增加扇出或破坏共享，改试整段写回。",
+    "previous_best": "l9_best",
+    "incremental_pp": -0.319716,
+    "retained": "l9_best"
+  },
+  {
+    "family": "dualrail6",
+    "case": 6,
+    "hypothesis": "深度阈值寄存器交替取反，并让相邻数据对分别选择与或或或与，减少读端反相器。",
+    "guard": "只改变状态编码，保留逻辑 levels 供关系证明。复位时 FULL 保持，非读出拍依然输出 X。",
+    "trials": 320,
+    "above_l9": 7,
+    "prior_pp": 29.280055,
+    "best_pp": 29.717854,
+    "delta_pp": 0.437799,
+    "area_change": -1.596,
+    "delay_change": -1.5,
+    "reductions": [
+      32.109557,
+      45.543585
+    ],
+    "candidate": "9018d2a6ff529bba42cd186fe5a08b54053911ab0594ea70e576999149275d87",
+    "params": [
+      0,
+      6,
+      2,
+      2,
+      2,
+      12
+    ],
+    "decision": "retain_for_proof",
+    "guidance": "状态极性和读端选择的极性需要配合变化，按相邻位联合搜索。",
+    "previous_best": "l9_best",
+    "incremental_pp": 0.437799,
+    "retained": "dualrail6"
+  },
+  {
+    "family": "shared1",
+    "case": 1,
+    "hypothesis": "高半区第一行复用低位译码的正极性，尝试去掉两条反向译码，混合移位可从零移位条件派生。",
+    "guard": "对每份候选穷举 2048 组二值输入。高半区最后三行的越界项一律补零。",
+    "trials": 427,
+    "above_l9": 0,
+    "prior_pp": 12.535613,
+    "best_pp": 9.676066,
+    "delta_pp": -2.859547,
+    "area_change": -1.33,
+    "delay_change": 42.0,
+    "reductions": [
+      18.918919,
+      0.722022
+    ],
+    "candidate": "00e17b9bd14583f24400f1cc089c999d84f87f5b1f12c8354b2f013ca2ef1d2a",
+    "params": [
+      [
+        2,
+        1,
+        0
+      ],
+      0,
+      12,
+      0,
+      31,
+      0
+    ],
+    "decision": "keep_l9",
+    "guidance": "同一组极性在不同映射下不能稳定节省译码，保留原来的共享二选一。",
+    "previous_best": "l9_best",
+    "incremental_pp": -2.859547,
+    "retained": "l9_best"
+  },
+  {
+    "family": "early7",
+    "case": 7,
+    "hypothesis": "低编号块较早得到块间进位，利用第二级空闲时间完成低位修正，第三级只需加一到余下高位。",
+    "guard": "通过寄存边界的仍是一份部分和与一位进位，末块另传原始最高位。输出拍、间断使能与异步复位保持原时序。",
+    "trials": 136,
+    "above_l9": 6,
+    "prior_pp": 28.327441,
+    "best_pp": 28.523353,
+    "delta_pp": 0.195913,
+    "area_change": -8.379,
+    "delay_change": -1.0,
+    "reductions": [
+      17.627821,
+      65.698144
+    ],
+    "candidate": "89631abce5345a3699153f01ca6ff0f9786fc2a6ca568142e2bbde1ea02e2cb3",
+    "params": [
+      [
+        1,
+        1,
+        1,
+        1,
+        1,
+        0,
+        0
+      ],
+      0,
+      0
+    ],
+    "decision": "retain_for_proof",
+    "guidance": "按进位抵达时刻切分修正，每块的分界取决于前级进位链长度。",
+    "previous_best": "l9_best",
+    "incremental_pp": 0.195913,
+    "retained": "early7"
+  },
+  {
+    "family": "select7",
+    "case": 7,
+    "hypothesis": "对每个非首块分别决策是否在第二拍修正一位，穷举七块的 128 种分配，并复查组传播寄存位置。",
+    "guard": "通过寄存边界的仍是一份部分和与一位进位，末块另传原始最高位。输出拍、间断使能与异步复位保持原时序。",
+    "trials": 213,
+    "above_l9": 16,
+    "prior_pp": 28.327441,
+    "best_pp": 28.523353,
+    "delta_pp": 0.195913,
+    "area_change": -8.379,
+    "delay_change": -1.0,
+    "reductions": [
+      17.627821,
+      65.698144
+    ],
+    "candidate": "89631abce5345a3699153f01ca6ff0f9786fc2a6ca568142e2bbde1ea02e2cb3",
+    "params": [
+      31,
+      15,
+      110,
+      0
+    ],
+    "decision": "retain_for_proof",
+    "guidance": "只提前修正部分块的最低位，以两条流程合并的收益选择。",
+    "previous_best": "early7",
+    "incremental_pp": 0.0,
+    "retained": "early7"
+  },
+  {
+    "family": "parity5",
+    "case": 5,
+    "hypothesis": "用当前位非零、进位输出和三输入全一识别奇数个一，替代双异或，让加法器复用已算出的进位。",
+    "guard": "输入是门控后的两个加数，不能用未屏蔽的传播项判定为零。无效拍、首拍和末拍沿用原控制。",
+    "trials": 310,
+    "above_l9": 0,
+    "prior_pp": 16.575786,
+    "best_pp": 15.926745,
+    "delta_pp": -0.649041,
+    "area_change": -1.064,
+    "delay_change": 26.5,
+    "reductions": [
+      13.552189,
+      30.50217
+    ],
+    "candidate": "cbc520cd640c0547bdb8685e5f6a6f9a93cd709cb6c58dc1584263a9dfe08bdc",
+    "params": [
+      4,
+      0,
+      255,
+      222,
+      0
+    ],
+    "decision": "keep_l9",
+    "guidance": "多数函数的扇出增加会让和位等待下一进位，维持半和独立。",
+    "previous_best": "l9_best",
+    "incremental_pp": -0.649041,
+    "retained": "l9_best"
+  },
+  {
+    "family": "bound8",
+    "case": 8,
+    "hypothesis": "活动拍余数小于两倍非零除数，成功试减后余数同时小于 D 且不超过 255−D，可删除差值最高位。",
+    "guard": "必须证明状态界可归纳。零除数始终无进位，复位后未知除数时只允许零余数。停顿中保留原结果。",
+    "trials": 300,
+    "above_l9": 0,
+    "prior_pp": 15.341031,
+    "best_pp": 15.260424,
+    "delta_pp": -0.080607,
+    "area_change": 1.729,
+    "delay_change": -4.0,
+    "reductions": [
+      10.701698,
+      33.031915
+    ],
+    "candidate": "cd6964023532499c677a13e9a3d95b6f4cb58933dc88587cc436151d2127c528",
+    "params": [
+      2,
+      3,
+      39,
+      0,
+      2,
+      0
+    ],
+    "decision": "keep_l9",
+    "guidance": "最高位消除后仍需独立的商位比较，后续应联合低位进位与写回。",
+    "previous_best": "l9_best",
+    "incremental_pp": -0.080607,
+    "retained": "l9_best"
+  },
+  {
+    "family": "reduce8",
+    "case": 8,
+    "hypothesis": "删除差值最高位后，试减判定线在两条流程中延时不一致。对高位逐位选择多数函数形式，减少进位串联。",
+    "guard": "必须证明状态界可归纳。零除数始终无进位，复位后未知除数时只允许零余数。停顿中保留原结果。",
+    "trials": 316,
+    "above_l9": 13,
+    "prior_pp": 15.341031,
+    "best_pp": 16.188856,
+    "delta_pp": 0.847826,
+    "area_change": -4.389,
+    "delay_change": -10.0,
+    "reductions": [
+      12.175585,
+      33.670213
+    ],
+    "candidate": "42a241b6b35636b37ca7dbe025371f755e15be4b4e1bddb3b367b7406994ab7a",
+    "params": [
+      2,
+      3,
+      39,
+      2,
+      1,
+      0,
+      200,
+      0,
+      0
+    ],
+    "decision": "retain_for_proof",
+    "guidance": "差值裁位后需要重新选择比较器的生成项与传播项，检查两条流程最慢的端点。",
+    "previous_best": "l9_best",
+    "incremental_pp": 0.847826,
+    "retained": "reduce8"
+  },
+  {
+    "family": "tailbound8",
+    "case": 8,
+    "hypothesis": "余数下界和上界确立后，空闲时 CO 必为零。尝试消去商位的冗余选通，并改变最低六位的进位原语。",
+    "guard": "必须证明状态界可归纳。零除数始终无进位，复位后未知除数时只允许零余数。停顿中保留原结果。 最低两级必须在零余数和未知除数时确定地产生零进位。",
+    "trials": 221,
+    "above_l9": 22,
+    "prior_pp": 15.341031,
+    "best_pp": 16.188856,
+    "delta_pp": 0.847826,
+    "area_change": -4.389,
+    "delay_change": -10.0,
+    "reductions": [
+      12.175585,
+      33.670213
+    ],
+    "candidate": "534c5fcffe7a787623114872d51f86299b5e8465a8906a8ee6eb85346b53a9f2",
+    "params": [
+      7,
+      200,
+      0,
+      0,
+      39,
+      0
+    ],
+    "decision": "retain_for_proof",
+    "guidance": "控制使能只在归纳证明覆盖的状态上合并，保留复位时的强制清零。",
+    "previous_best": "reduce8",
+    "incremental_pp": 0.0,
+    "retained": "reduce8"
+  },
+  {
+    "family": "endpair6",
+    "case": 6,
+    "hypothesis": "首尾槽和中间槽分组以后，重新决定各槽的存储极性、写入门型和读端极性。",
+    "guard": "只改变状态编码，保留逻辑 levels 供关系证明。复位时 FULL 保持，非读出拍依然输出 X。",
+    "trials": 289,
+    "above_l9": 223,
+    "prior_pp": 29.280055,
+    "best_pp": 29.889734,
+    "delta_pp": 0.609679,
+    "area_change": -3.99,
+    "delay_change": 4.5,
+    "reductions": [
+      33.158508,
+      44.368266
+    ],
+    "candidate": "65568fdf3e0e4ebe23b7dbbdcc98fc783e51db3458744c55c5ffe2e72c2b22ef",
+    "params": [
+      [
+        2,
+        3,
+        2
+      ],
+      6,
+      12,
+      0
+    ],
+    "decision": "retain_for_proof",
+    "guidance": "读端分组改变后再选存储和写入极性，不能沿用原来的最佳组合。",
+    "previous_best": "dualrail6",
+    "incremental_pp": 0.17188,
+    "retained": "endpair6"
+  },
+  {
+    "family": "column1",
+    "case": 1,
+    "hypothesis": "在高半区用两个并行选择器产生奇偶移位列，奇数列再共享给下一行，避免正极性三积项门过慢。",
+    "guard": "对每份候选穷举 2048 组二值输入。高半区最后三行的越界项一律补零。",
+    "trials": 274,
+    "above_l9": 0,
+    "prior_pp": 12.535613,
+    "best_pp": 12.535613,
+    "delta_pp": 0.0,
+    "area_change": 0.0,
+    "delay_change": 0.0,
+    "reductions": [
+      15.540541,
+      15.884477
+    ],
+    "candidate": "05382a4503c91a95b3ca6973ca553e08162543975a636eac852ee1760d1dda4a",
+    "params": [
+      [
+        2,
+        1,
+        2
+      ],
+      4,
+      1,
+      0,
+      0
+    ],
+    "decision": "keep_l9",
+    "guidance": "串联两级选择器无法追平译码后的低延时门，停止该形状。",
+    "previous_best": "l9_best",
+    "incremental_pp": 0.0,
+    "retained": "l9_best"
+  },
+  {
+    "family": "bitwrite8",
+    "case": 8,
+    "hypothesis": "各位差值到达时间不同，复用同一个 CO，分别测试按位与或、或与和门控异或。",
+    "guard": "必须证明状态界可归纳。零除数始终无进位，复位后未知除数时只允许零余数。停顿中保留原结果。 最低两级必须在零余数和未知除数时确定地产生零进位。",
+    "trials": 260,
+    "above_l9": 74,
+    "prior_pp": 15.341031,
+    "best_pp": 16.412197,
+    "delta_pp": 1.071167,
+    "area_change": -4.256,
+    "delay_change": -17.5,
+    "reductions": [
+      12.143544,
+      34.468085
+    ],
+    "candidate": "d7f581d23356d97a0b13e63b533abfb32bc6beb4b4cec2f5fe97d452ae38a1f6",
+    "params": [
+      24,
+      2,
+      3,
+      200,
+      2
+    ],
+    "decision": "retain_for_proof",
+    "guidance": "只调整写回端落后位的选择器，确认未引入新的全局关键路径。",
+    "previous_best": "reduce8",
+    "incremental_pp": 0.223341,
+    "retained": "bitwrite8"
+  },
+  {
+    "family": "lane4",
+    "case": 4,
+    "hypothesis": "把迭代除法的逐位选择经验单独迁移到九级组合除法，区分早晚到达的差值。",
+    "guard": "严格比较和八位截断使余数上界不再成立。只改写逐位选择，保留所有差位、商位和除零行为。",
+    "trials": 160,
+    "above_l9": 0,
+    "prior_pp": 13.760976,
+    "best_pp": 12.944186,
+    "delta_pp": -0.816791,
+    "area_change": 9.842,
+    "delay_change": 25.5,
+    "reductions": [
+      19.734345,
+      10.256709
+    ],
+    "candidate": "b0e458cc0e63428b84b87b62ff85fdec4b83374981142bd8afad6b62fcb425c5",
+    "params": [
+      64,
+      0,
+      510,
+      1
+    ],
+    "decision": "keep_l9",
+    "guidance": "组合除法每级增加的选择开销会重复九次，停止迁移这一门型。",
+    "previous_best": "l9_best",
+    "incremental_pp": -0.816791,
+    "retained": "l9_best"
+  }
+]
