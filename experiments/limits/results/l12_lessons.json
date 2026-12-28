@@ -1,0 +1,750 @@
+[
+  {
+    "family": "signedstep4",
+    "case": 4,
+    "hypothesis": "把中间试减差值和商位传给下一级，由该级选择加回或继续减，减少逐级恢复余数的选择器。",
+    "guard": "每一步必须截断到八位，等于除数时商位取零。差为零且上一级未减时须单独处理，除数为零时两个输出都为零。",
+    "trials": 48,
+    "above_l11": 0,
+    "prior_pp": 13.760976,
+    "best_pp": 6.072395,
+    "delta_pp": -7.688581,
+    "area_change": 59.451,
+    "delay_change": 547.5,
+    "reductions": [
+      13.299983,
+      -1.925321
+    ],
+    "candidate": "1f6ea674be837c01ab64334b114f8687b2df8debf9915a6f3edbefdc4afee501",
+    "params": [
+      2,
+      0,
+      0,
+      2,
+      1
+    ],
+    "decision": "keep_l11",
+    "guidance": "跨级符号判断需要两个零检测和可变加减控制，继续采用每级独立的商位比较。",
+    "previous_best": "l11_best",
+    "incremental_pp": -7.688581,
+    "net_gain_pp": 0.0,
+    "action": "keep_previous",
+    "retained": "l11_best"
+  },
+  {
+    "family": "railsplit1",
+    "case": 1,
+    "hypothesis": "对角译码从零移位条件派生。高位或与选择单独生成禁用条件，减少低位译码到读出的反相路径。",
+    "guard": "正反两套条件在四种低位控制下必须互补，全部 2048 个二值输入逐一核对。",
+    "trials": 329,
+    "above_l11": 0,
+    "prior_pp": 12.535613,
+    "best_pp": 12.535613,
+    "delta_pp": 0.0,
+    "area_change": 0.0,
+    "delay_change": 0.0,
+    "reductions": [
+      15.540541,
+      15.884477
+    ],
+    "candidate": "0250e7279733e9c386b71ea099c494d68801b24e6dbfeae2522ff184049d4cc8",
+    "params": [
+      [
+        0,
+        1
+      ],
+      [
+        0,
+        1
+      ],
+      1,
+      1,
+      0,
+      0
+    ],
+    "decision": "keep_l11",
+    "guidance": "综合器重新合并了等价译码，独立选择禁用条件没有提分。",
+    "previous_best": "l11_best",
+    "incremental_pp": 0.0,
+    "net_gain_pp": 0.0,
+    "action": "keep_previous",
+    "retained": "l11_best"
+  },
+  {
+    "family": "taps3",
+    "case": 3,
+    "hypothesis": "符号比较树改变后，按进位到达时间移动、增删旁路，寻找不等长分组。",
+    "guard": "每段从最高非传播位取 B，全传播才使用实际输入进位，短位宽跳过越界段。",
+    "trials": 411,
+    "above_l11": 0,
+    "prior_pp": 23.942177,
+    "best_pp": 23.206774,
+    "delta_pp": -0.735403,
+    "area_change": 4.389,
+    "delay_change": 14.5,
+    "reductions": [
+      22.665848,
+      39.579501
+    ],
+    "candidate": "e44fc7cbd2ec242351bb12e91b6f11ba41e02db13098b618c63f379b7d206202",
+    "params": [
+      [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        4,
+        5,
+        0,
+        0,
+        4,
+        0,
+        0,
+        0,
+        4,
+        0,
+        0,
+        0,
+        4,
+        0,
+        0,
+        0,
+        4,
+        0,
+        0,
+        0,
+        4,
+        0,
+        0,
+        0
+      ]
+    ],
+    "decision": "keep_l11",
+    "guidance": "当前比较树下，单独改动少量进位旁路没有净收益。",
+    "previous_best": "l11_best",
+    "incremental_pp": -0.735403,
+    "net_gain_pp": 0.0,
+    "action": "keep_previous",
+    "retained": "l11_best"
+  },
+  {
+    "family": "overlap7",
+    "case": 7,
+    "hypothesis": "第 6 位和处于两条最长路径，尝试在第 5 和第 6 位之间共用局部前缀。",
+    "guard": "分块、流水级、有效位、复位和分块间修正均保持不变。OR 传播只用于与生成项相或的单步进位。",
+    "trials": 236,
+    "above_l11": 2,
+    "prior_pp": 28.555427,
+    "best_pp": 28.697148,
+    "delta_pp": 0.14172,
+    "area_change": -6.916,
+    "delay_change": 0.0,
+    "reductions": [
+      17.878557,
+      65.859564
+    ],
+    "candidate": "843927a8542b714a67d3786ea0e57a81064ee5f296386c0fee3885404f6c93ef",
+    "params": [
+      4,
+      64,
+      110,
+      32,
+      3,
+      0
+    ],
+    "decision": "retain_for_proof",
+    "guidance": "先从两条流程的共同终点倒推，再和逐位进位表达联调。",
+    "previous_best": "l11_best",
+    "incremental_pp": 0.14172,
+    "net_gain_pp": 0.14172,
+    "action": "advance_to_proof",
+    "retained": "overlap7"
+  },
+  {
+    "family": "cycle8",
+    "case": 8,
+    "hypothesis": "用三位移位反馈回路和末拍或忙标记替代二进制递增器，降低八次迭代的控制代价。",
+    "guard": "两条序列均遍历三位的全部状态，零码只用于空闲或末拍，解码回原计数供状态归纳证明。",
+    "trials": 96,
+    "above_l11": 16,
+    "prior_pp": 17.240976,
+    "best_pp": 17.545239,
+    "delta_pp": 0.304263,
+    "area_change": -2.261,
+    "delay_change": -1.0,
+    "reductions": [
+      12.175585,
+      38.191489
+    ],
+    "candidate": "3f95d236883b599d3b38b7fcdd296ae82b5bd982f498ca53e22e63ddac3693f8",
+    "params": [
+      1,
+      1,
+      2,
+      0,
+      1,
+      0
+    ],
+    "decision": "retain_for_proof",
+    "guidance": "短定长运算可以搜索遍历序列，解码仅用于证明状态对应，握手和停顿仍需逐拍检查。",
+    "previous_best": "l11_best",
+    "incremental_pp": 0.304263,
+    "net_gain_pp": 0.304263,
+    "action": "advance_to_proof",
+    "retained": "cycle8"
+  },
+  {
+    "family": "recover7",
+    "case": 7,
+    "hypothesis": "局部进位换用 OR 后，逐块决定第二拍从低八位重建全传播条件或保留寄存器。",
+    "guard": "两八位数之和至多 510，低八位全一只可能是 255，此时且仅此时两数逐位互补。",
+    "trials": 158,
+    "above_l11": 1,
+    "prior_pp": 28.555427,
+    "best_pp": 28.590914,
+    "delta_pp": 0.035487,
+    "area_change": -7.049,
+    "delay_change": 4.5,
+    "reductions": [
+      17.884007,
+      65.496368
+    ],
+    "candidate": "410f5f5b55f1c1396f685bc5fe1c022705f77410544cd6f8ac34b586addf0971",
+    "params": [
+      15,
+      0,
+      32
+    ],
+    "decision": "retain_for_proof",
+    "guidance": "局部进位改变后重新评估组标志的存储位置，允许关键块保留触发器。",
+    "previous_best": "overlap7",
+    "incremental_pp": -0.106233,
+    "net_gain_pp": 0.0,
+    "action": "keep_previous",
+    "retained": "overlap7"
+  },
+  {
+    "family": "share8",
+    "case": 8,
+    "hypothesis": "试减差位与商位的两套并行进位存在交叠，尝试共用中间三位的生成与传播。",
+    "guard": "保留低两位对未知除数的隔离。公共段的生成项假设输入为零，传播采用逐位或再连与。",
+    "trials": 250,
+    "above_l11": 0,
+    "prior_pp": 17.240976,
+    "best_pp": 17.001173,
+    "delta_pp": -0.239803,
+    "area_change": 0.931,
+    "delay_change": 4.0,
+    "reductions": [
+      11.4066,
+      37.659574
+    ],
+    "candidate": "c69125ebe2e7d075eaf21e4c88134846dcfefc9b492d905999cca7fb897eb28f",
+    "params": [
+      3,
+      200,
+      1,
+      2,
+      1,
+      255
+    ],
+    "decision": "keep_l11",
+    "guidance": "重叠段共用使差位和商位负载耦合，保留并行结构。",
+    "previous_best": "cycle8",
+    "incremental_pp": -0.544067,
+    "net_gain_pp": 0.0,
+    "action": "keep_previous",
+    "retained": "cycle8"
+  },
+  {
+    "family": "first6",
+    "case": 6,
+    "hypothesis": "首槽复位时必须清零，其余槽允许覆盖。独立选择首槽极性，将清零并入写数据或写门控。",
+    "guard": "EN 为零保持所有槽，复位只在 EN 为一时更新首槽，FULL 保持。其他槽只覆盖未占用位置。",
+    "trials": 317,
+    "above_l11": 0,
+    "prior_pp": 29.889734,
+    "best_pp": 29.889734,
+    "delta_pp": 0.0,
+    "area_change": 0.0,
+    "delay_change": 0.0,
+    "reductions": [
+      33.158508,
+      44.368266
+    ],
+    "candidate": "4f088f4ff8bb464799c018e08760443d4eb597df05d4b4f9264f485cc74750c3",
+    "params": [
+      1,
+      3,
+      0,
+      0,
+      0
+    ],
+    "decision": "keep_l11",
+    "guidance": "首槽极性和复位门控的净收益没有超过双流程基线，保留先前的写控制。",
+    "previous_best": "l11_best",
+    "incremental_pp": 0.0,
+    "net_gain_pp": 0.0,
+    "action": "keep_previous",
+    "retained": "l11_best"
+  },
+  {
+    "family": "idlephase8",
+    "case": 8,
+    "hypothesis": "采用忙标志后，移位码为零就意味着空闲或末拍。重写写回使能、末拍保持与握手逻辑。",
+    "guard": "移动相位一定忙。零码空闲可装载，末拍仅更新余数及最后商位，复位优先且握手期间输出须保持。",
+    "trials": 225,
+    "above_l11": 26,
+    "prior_pp": 17.240976,
+    "best_pp": 17.88167,
+    "delta_pp": 0.640694,
+    "area_change": -5.054,
+    "delay_change": -1.0,
+    "reductions": [
+      12.848446,
+      38.191489
+    ],
+    "candidate": "45d9b12e82ceac9f4185f7c1dbb38e1a41d593c611588e169a1a7ba47e99bb01",
+    "params": [
+      0,
+      3,
+      0,
+      0,
+      1,
+      4,
+      1
+    ],
+    "decision": "retain_for_proof",
+    "guidance": "重编码计数后再简化旁路控制，避免重复译码两个对应零码的状态。",
+    "previous_best": "cycle8",
+    "incremental_pp": 0.336431,
+    "net_gain_pp": 0.336431,
+    "action": "advance_to_proof",
+    "retained": "idlephase8"
+  },
+  {
+    "family": "shiftphase8",
+    "case": 8,
+    "hypothesis": "将忙标记也并入移位寄存器，搜索从零出发、八拍后回零的四位编码和反馈方程。",
+    "guard": "八个非零码互异。空闲码为零，末拍码为 8，反馈在每个可达码核对，未用状态解码为 X。",
+    "trials": 211,
+    "above_l11": 0,
+    "prior_pp": 17.240976,
+    "best_pp": 17.003254,
+    "delta_pp": -0.237722,
+    "area_change": -3.458,
+    "delay_change": 20.5,
+    "reductions": [
+      12.463954,
+      35.904255
+    ],
+    "candidate": "fa7223a2a89f9bb859346353b79e895ce52ea76e8c576bb31b320fc4da4c84c6",
+    "params": [
+      [
+        0,
+        1,
+        2,
+        5,
+        11,
+        7,
+        14,
+        12,
+        8
+      ],
+      [
+        [
+          6,
+          2
+        ],
+        [
+          7,
+          5
+        ]
+      ],
+      1,
+      1,
+      0,
+      0
+    ],
+    "decision": "keep_l11",
+    "guidance": "直接移位虽省了忙标记的更新逻辑，但忙状态重新译码增加了开销。",
+    "previous_best": "idlephase8",
+    "incremental_pp": -0.878416,
+    "net_gain_pp": 0.0,
+    "action": "keep_previous",
+    "retained": "idlephase8"
+  },
+  {
+    "family": "divphase8",
+    "case": 8,
+    "hypothesis": "除数只在装载时更新，逐位选择寄存极性，尝试在输入取负、保持选择和试减之间共享反相。",
+    "guard": "只在寄存器两侧使用相同异或掩码，保持逻辑除数供形式验证观察，复位后的未知除数不变。",
+    "trials": 272,
+    "above_l11": 70,
+    "prior_pp": 17.240976,
+    "best_pp": 17.849314,
+    "delta_pp": 0.608338,
+    "area_change": -4.123,
+    "delay_change": -3.5,
+    "reductions": [
+      12.624159,
+      38.457447
+    ],
+    "candidate": "9b3566180d002b11236297cfacd6bbdb13cb77438adb7afd4b41048d62e39080",
+    "params": [
+      235,
+      0
+    ],
+    "decision": "retain_for_proof",
+    "guidance": "在两个逻辑锥之间搜索寄存极性，用完整两条流程确认反相器是否被消除。",
+    "previous_best": "idlephase8",
+    "incremental_pp": -0.032356,
+    "net_gain_pp": 0.0,
+    "action": "keep_previous",
+    "retained": "idlephase8"
+  },
+  {
+    "family": "highfan5",
+    "case": 5,
+    "hypothesis": "两个流程都等第 8 位和。用中段和高段生成与传播直接合成最终进位，跳过第 5、6 位串行进位。",
+    "guard": "只在有效累加可能有进位，保留复位、装载和保持逻辑。高位选用原始传播时，生成项仍由活动位约束。",
+    "trials": 221,
+    "above_l11": 0,
+    "prior_pp": 16.575786,
+    "best_pp": 16.575786,
+    "delta_pp": 0.0,
+    "area_change": 0.0,
+    "delay_change": 0.0,
+    "reductions": [
+      12.878788,
+      33.787973
+    ],
+    "candidate": "2239c003dd13b33c6be8cc2e69e85fdf5669cda1f90d30428cf60faf9d4bc2b7",
+    "params": [
+      0,
+      0,
+      0,
+      1,
+      0,
+      0
+    ],
+    "decision": "keep_l11",
+    "guidance": "旁路中间两级增加了高位传播的负载和逻辑，末级依旧复用原进位。",
+    "previous_best": "l11_best",
+    "incremental_pp": 0.0,
+    "net_gain_pp": 0.0,
+    "action": "keep_previous",
+    "retained": "l11_best"
+  },
+  {
+    "family": "edge2",
+    "case": 2,
+    "hypothesis": "两条最长路径都经舍入首进位到第 23 位，只改写高位的全一归约，尝试把迟到的首进位推到最后一级。",
+    "guard": "每个高位的使能仍为首进位与所有低位全一的交集。最低位半值、非法模式的全 X 和参数分支保持不变。",
+    "trials": 250,
+    "above_l11": 0,
+    "prior_pp": 12.413237,
+    "best_pp": 12.01521,
+    "delta_pp": -0.398027,
+    "area_change": 1.33,
+    "delay_change": -10.0,
+    "reductions": [
+      -5.208333,
+      48.731257
+    ],
+    "candidate": "ed630030b1841e882728bcdc5ce40d6198c340504b92b3cf388c3a32ad895065",
+    "params": [
+      17,
+      16,
+      2,
+      0,
+      1
+    ],
+    "decision": "keep_l11",
+    "guidance": "提前计算高位全一条件所需的额外归约门抵消了时序收益，保留原有高位进位。",
+    "previous_best": "l11_best",
+    "incremental_pp": -0.398027,
+    "net_gain_pp": 0.0,
+    "action": "keep_previous",
+    "retained": "l11_best"
+  },
+  {
+    "family": "tailbit8",
+    "case": 8,
+    "hypothesis": "装载和前七步都把商的最低位置零，末拍之前旧最低位为零。利用这个不变量共享商和余数的末拍使能。",
+    "guard": "末拍和保持拍共用 stay。末拍旧最低位必为零，保持拍试减进位为零，复位后未知除数不能污染输出。",
+    "trials": 266,
+    "above_l11": 71,
+    "prior_pp": 17.240976,
+    "best_pp": 18.009834,
+    "delta_pp": 0.768858,
+    "area_change": -6.118,
+    "delay_change": -1.0,
+    "reductions": [
+      13.104774,
+      38.191489
+    ],
+    "candidate": "1f327b6301d95b4009fd9bc90eb1c1ff593bf2b27c1ac52de0ebb765febca2bb",
+    "params": [
+      0,
+      1,
+      1,
+      0,
+      1,
+      4,
+      0
+    ],
+    "decision": "retain_for_proof",
+    "guidance": "沿移位寄存器检查各阶段的固定位，合并末拍与保持拍，再用归纳证明核对连续两拍。",
+    "previous_best": "idlephase8",
+    "incremental_pp": 0.128164,
+    "net_gain_pp": 0.128164,
+    "action": "advance_to_proof",
+    "retained": "tailbit8"
+  },
+  {
+    "family": "major7",
+    "case": 7,
+    "hypothesis": "局部第 5 位采用或传播后，联调其相邻位的多数函数与最高进位，减少跨块重复的门。",
+    "guard": "多数函数的所有形式在二值输入下等价。组传播仍使用逐位异或，不能混用逐位或。",
+    "trials": 241,
+    "above_l11": 19,
+    "prior_pp": 28.555427,
+    "best_pp": 28.745889,
+    "delta_pp": 0.190462,
+    "area_change": -8.113,
+    "delay_change": -1.0,
+    "reductions": [
+      17.927614,
+      65.940274
+    ],
+    "candidate": "c47425b454d2f442e85aaf0bb3303d1471db215bbaf48613f8390c7deadbbc77",
+    "params": [
+      [
+        0,
+        1,
+        4,
+        1,
+        0,
+        2,
+        0,
+        4
+      ],
+      0
+    ],
+    "decision": "retain_for_proof",
+    "guidance": "对同一位宽重复出现的算术块，先固定有收益的迟到位，再用逐位等价式收敛。",
+    "previous_best": "overlap7",
+    "incremental_pp": 0.048742,
+    "net_gain_pp": 0.048742,
+    "action": "advance_to_proof",
+    "retained": "major7"
+  },
+  {
+    "family": "feedback8",
+    "case": 8,
+    "hypothesis": "单独装载第一步时，反馈方程可在零码输出零。按两个有效序列重写反馈，并用新忙状态合并保持与末拍译码。",
+    "guard": "首步只由装载产生，非零码必须依序走完七次移位。末拍不能重装，复位同时屏蔽反馈和请求。",
+    "trials": 243,
+    "above_l11": 118,
+    "prior_pp": 17.240976,
+    "best_pp": 18.041875,
+    "delta_pp": 0.800899,
+    "area_change": -6.384,
+    "delay_change": -1.0,
+    "reductions": [
+      13.168856,
+      38.191489
+    ],
+    "candidate": "d665ab1d6541371aa576313b599e7616a747ef4f402fa8a7533b60f5516c80e3",
+    "params": [
+      1,
+      2,
+      0,
+      3,
+      0,
+      2
+    ],
+    "decision": "retain_for_proof",
+    "guidance": "把独立的装载项从反馈真值表中移出，用有限状态枚举核对，再联调末拍译码。",
+    "previous_best": "tailbit8",
+    "incremental_pp": 0.032041,
+    "net_gain_pp": 0.032041,
+    "action": "advance_to_proof",
+    "retained": "feedback8"
+  },
+  {
+    "family": "portneg8",
+    "case": 8,
+    "hypothesis": "负除数的最高位可从输入符号和低七位非零直接得到。尝试与被除数最高位及符号寄存器装载共享控制。",
+    "guard": "signed 且除数负时直接存原码，其余情况存补码。负零回绕、最小负数、实时 sign 与符号寄存器复位都要保留。",
+    "trials": 212,
+    "above_l11": 93,
+    "prior_pp": 17.240976,
+    "best_pp": 17.882048,
+    "delta_pp": 0.641072,
+    "area_change": -5.852,
+    "delay_change": 2.0,
+    "reductions": [
+      13.040692,
+      37.87234
+    ],
+    "candidate": "0b90c9d7dcd79ea6bdaa1c2be62026f74f4e9434a75a7eca6f7493351fb21d7e",
+    "params": [
+      0,
+      1,
+      3,
+      0,
+      0
+    ],
+    "decision": "retain_for_proof",
+    "guidance": "按实际装载使能比较各个最高位表达，检查简化后是否优于当前方案。",
+    "previous_best": "feedback8",
+    "incremental_pp": -0.159827,
+    "net_gain_pp": 0.0,
+    "action": "keep_previous",
+    "retained": "feedback8"
+  },
+  {
+    "family": "twin7",
+    "case": 7,
+    "hypothesis": "同时固定第 2 位和最高位的或与式，再调整第 1、3、4 位和局部前缀输入。",
+    "guard": "多数函数的所有形式在二值输入下等价。组传播仍使用逐位异或，不能混用逐位或。",
+    "trials": 242,
+    "above_l11": 62,
+    "prior_pp": 28.555427,
+    "best_pp": 29.035298,
+    "delta_pp": 0.479871,
+    "area_change": -13.965,
+    "delay_change": -8.0,
+    "reductions": [
+      18.167448,
+      66.505246
+    ],
+    "candidate": "62d0cf762a6471e0e41fcd8128631ca1a988aba9476b92f7c5c387d29ae75982",
+    "params": [
+      [
+        0,
+        1,
+        4,
+        1,
+        0,
+        2,
+        0,
+        4
+      ],
+      2
+    ],
+    "decision": "retain_for_proof",
+    "guidance": "保留重复命中的边界表达，再在相邻位做小范围穷举。",
+    "previous_best": "major7",
+    "incremental_pp": 0.289409,
+    "net_gain_pp": 0.289409,
+    "action": "advance_to_proof",
+    "retained": "twin7"
+  },
+  {
+    "family": "anchors8",
+    "case": 8,
+    "hypothesis": "更新商位写回后，检查哪些组进位和控制中间量确有必要在映射前保留。",
+    "guard": "只改变已存在的综合保留属性，未强制实例化特定工艺单元。对最终版本重新执行两条映射和完整验证。",
+    "trials": 255,
+    "above_l11": 114,
+    "prior_pp": 17.240976,
+    "best_pp": 18.202584,
+    "delta_pp": 0.961609,
+    "area_change": -8.778,
+    "delay_change": 3.0,
+    "reductions": [
+      13.745594,
+      37.765957
+    ],
+    "candidate": "2f08f639122ff2aec519f4beea89e4c8b710558320d95f4140f2ce5ad0d281af",
+    "params": [
+      20
+    ],
+    "decision": "retain_for_proof",
+    "guidance": "控制重写后可删去不再需要的保留属性，结合实际扇出复测。",
+    "previous_best": "feedback8",
+    "incremental_pp": 0.16071,
+    "net_gain_pp": 0.16071,
+    "action": "advance_to_proof",
+    "retained": "anchors8"
+  },
+  {
+    "family": "rejoin7",
+    "case": 7,
+    "hypothesis": "局部前缀统一换用或传播时第 6 位和缩短，尝试改变其内部三位的多数式、组输出和前级逻辑。",
+    "guard": "多数函数的所有形式在二值输入下等价。组传播仍使用逐位异或，不能混用逐位或。",
+    "trials": 249,
+    "above_l11": 89,
+    "prior_pp": 28.555427,
+    "best_pp": 29.149764,
+    "delta_pp": 0.594337,
+    "area_change": -19.551,
+    "delay_change": -8.0,
+    "reductions": [
+      18.396381,
+      66.505246
+    ],
+    "candidate": "0efc138e67c21899dde59a369d6569dec8e9a854c5ea40b41dc17a8854abc7ad",
+    "params": [
+      [
+        2,
+        2,
+        2
+      ],
+      0,
+      [
+        0,
+        4,
+        4,
+        1,
+        1,
+        2,
+        0,
+        4
+      ]
+    ],
+    "decision": "retain_for_proof",
+    "guidance": "局部前缀内部沿用或传播，在组的前级和后级逐位复测多数式。",
+    "previous_best": "twin7",
+    "incremental_pp": 0.114466,
+    "net_gain_pp": 0.114466,
+    "action": "advance_to_proof",
+    "retained": "rejoin7"
+  },
+  {
+    "family": "midgate8",
+    "case": 8,
+    "hypothesis": "中段生成项不再固定后，改写逐位进位的等价形式，检查商位和差位能否共享部分门。",
+    "guard": "或传播只能用于生成项与传播项的与或式。保留低两位复位后隔离未知除数的逻辑。",
+    "trials": 244,
+    "above_l11": 83,
+    "prior_pp": 17.240976,
+    "best_pp": 18.202584,
+    "delta_pp": 0.961609,
+    "area_change": -8.778,
+    "delay_change": 3.0,
+    "reductions": [
+      13.745594,
+      37.765957
+    ],
+    "candidate": "36d5b996363d264af5214fc37443e453baf52110d6d5eedbd173b6fab15c92e7",
+    "params": [
+      24,
+      0,
+      200,
+      20
+    ],
+    "decision": "retain_for_proof",
+    "guidance": "先解除限制再局部重排逻辑，验证被综合器跨组重写后的收益。",
+    "previous_best": "anchors8",
+    "incremental_pp": 0.0,
+    "net_gain_pp": 0.0,
+    "action": "keep_previous",
+    "retained": "anchors8"
+  }
+]

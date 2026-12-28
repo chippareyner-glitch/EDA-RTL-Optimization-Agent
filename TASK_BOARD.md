@@ -146,3 +146,4 @@
 - [x] **L9** [逐组经验及八题复验](experiments/limits/sta/l9/README.md)与[四条条件加减规则](experiments/limits/AGENT_PLAYBOOK.md)。八题双流程加权均值 18.9789，较 L8 提高 0.1393。公开减法器本地 Agent 的 ABC 收益由 4.6446 提至 18.1073，同次生成的候选经独立双流程复选达 22.6024 [DONE: Codex]
 - [x] **L10** [第十轮逐组经验和八题验证](experiments/limits/sta/l10/README.md)。固定双流程 19.2566，较 L9 提高 0.2778。NativeStaEvaluator 复算一致，补充[余数界与复位反例](experiments/limits/sta/l10/test_bounds.py) [DONE: Codex]
 - [x] **L11** [关键路径与写回联合搜索](experiments/limits/sta/l11/README.md)及[四态候选检查](experiments/limits/sta/l11/smoke11.py)。固定双流程八题均值 19.364241，较 L10 提高 0.107607，3,171 份不同候选通过短测试，八题最终文件通过独立验证 [DONE: Codex]
+- [x] **L12** [移位反馈与局部进位优化](experiments/limits/sta/l12/README.md)及[逐组经验](experiments/limits/results/l12_lessons.json)。八题固定双流程均分 19.558734，较 L11 提高 0.194493。4,976 份源码完成四态短测，八题交付独立复验及 NativeStaEvaluator 复算通过 [DONE: Codex]
