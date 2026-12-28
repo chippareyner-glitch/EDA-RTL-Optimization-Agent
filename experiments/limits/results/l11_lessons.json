@@ -1,0 +1,350 @@
+[
+  {
+    "family": "bypass8",
+    "case": 8,
+    "hypothesis": "第十轮两条最长路径都通向同一余数位。在差值的中高段旁路低位进位，独立复用商位比较的低段。",
+    "guard": "复位后除数可为 X，低两级仍为与或进位。只旁路差位路径，保留高位裁减条件、商位和空闲保持。",
+    "trials": 268,
+    "above_l10": 4,
+    "prior_pp": 16.412197,
+    "best_pp": 16.586594,
+    "delta_pp": 0.174397,
+    "area_change": 2.394,
+    "delay_change": -14.5,
+    "reductions": [
+      11.566806,
+      36.010638
+    ],
+    "candidate": "75cd6e114e598120cd899ff4e949ea439f2beb50a42dc874c3a114cdaad58bb6",
+    "params": [
+      5,
+      1,
+      3,
+      1,
+      3,
+      0
+    ],
+    "decision": "retain_for_proof",
+    "guidance": "关键路径移至差位时，在比较段分界处保留低段进位并行计算，再复测写回门型。",
+    "previous_best": "l10_best",
+    "incremental_pp": 0.174397,
+    "retained": "bypass8"
+  },
+  {
+    "family": "joint8",
+    "case": 8,
+    "hypothesis": "加入位 1 到 4 的旁路后，复测各余数位的写回，比较先算差值和门控异或。",
+    "guard": "复位后除数可为 X，低两级仍为与或进位。只旁路差位路径，保留高位裁减条件、商位和空闲保持。",
+    "trials": 273,
+    "above_l10": 29,
+    "prior_pp": 16.412197,
+    "best_pp": 17.017382,
+    "delta_pp": 0.605185,
+    "area_change": 2.527,
+    "delay_change": -28.5,
+    "reductions": [
+      11.534764,
+      37.5
+    ],
+    "candidate": "db71cdab43f347f87f27732342521568024a4da12bafe22a5bfd68877b194d4f",
+    "params": [
+      58,
+      5,
+      8,
+      2,
+      0
+    ],
+    "decision": "retain_for_proof",
+    "guidance": "新增旁路后重选周围的余数写回逻辑。",
+    "previous_best": "bypass8",
+    "incremental_pp": 0.430788,
+    "retained": "joint8"
+  },
+  {
+    "family": "sparsezero3",
+    "case": 3,
+    "hypothesis": "符号的归零树在两个流程分别等待第 22、28 位。只替换少量迟到叶子，其他位直接复用已有幅值。",
+    "guard": "只在异号模加下预测。若有非零低位已经决定非零；若低位全零则上一位或值就是本位进位。",
+    "trials": 294,
+    "above_l10": 0,
+    "prior_pp": 23.942177,
+    "best_pp": 23.28906,
+    "delta_pp": -0.653117,
+    "area_change": -2.128,
+    "delay_change": 57.0,
+    "reductions": [
+      24.170762,
+      37.345598
+    ],
+    "candidate": "5f2561d03d444b06e8e77952eb304a0d4dcbfdd9f8170f5c597e33cb973e5a8c",
+    "params": [
+      65536,
+      1,
+      0,
+      0,
+      0
+    ],
+    "decision": "keep_l10",
+    "guidance": "稀疏预测后归约树重新排列，继续试无额外异或的分层归约。",
+    "previous_best": "l10_best",
+    "incremental_pp": -0.653117,
+    "retained": "l10_best"
+  },
+  {
+    "family": "portqn6",
+    "case": 6,
+    "hypothesis": "generic 的最长路径经过首槽寄存器的显式反相器。保留读端实际用到的正、反信号，测试能否复用触发器反向输出。",
+    "guard": "不改变状态转移，端口只在读有效时可见。输出复位、满标志和空读 X 均由原控制生成。",
+    "trials": 302,
+    "above_l10": 0,
+    "prior_pp": 29.889734,
+    "best_pp": 29.889734,
+    "delta_pp": 0.0,
+    "area_change": 0.0,
+    "delay_change": 0.0,
+    "reductions": [
+      33.158508,
+      44.368266
+    ],
+    "candidate": "235ee0758334fd48239bd73a0c0e28214fa88ed39b828a69b2e9eca880a60afe",
+    "params": [
+      1,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "decision": "keep_l10",
+    "guidance": "保留反相信号并不能保证复用触发器的反向输出，停止扩展 keep 组合。",
+    "previous_best": "l10_best",
+    "incremental_pp": 0.0,
+    "retained": "l10_best"
+  },
+  {
+    "family": "trim8",
+    "case": 8,
+    "hypothesis": "保留中段进位旁路，在进位差值选择两侧重新分配直接二选一与门控异或，并调整高位进位逻辑。",
+    "guard": "复位后除数可为 X，低两级仍为与或进位。只旁路差位路径，保留高位裁减条件、商位和空闲保持。",
+    "trials": 381,
+    "above_l10": 102,
+    "prior_pp": 16.412197,
+    "best_pp": 17.224955,
+    "delta_pp": 0.812758,
+    "area_change": 2.261,
+    "delay_change": -34.0,
+    "reductions": [
+      11.598847,
+      38.085106
+    ],
+    "candidate": "3c8516d08e51613c1dc11a57dcef607c37b8e4bcc6b536dc77b8b6538b38dfb4",
+    "params": [
+      35,
+      8,
+      200,
+      5,
+      2,
+      0
+    ],
+    "decision": "retain_for_proof",
+    "guidance": "记录旁路改变后同时获益的门型，只围绕有效边界继续。",
+    "previous_best": "joint8",
+    "incremental_pp": 0.207573,
+    "retained": "trim8"
+  },
+  {
+    "family": "leaf3",
+    "case": 3,
+    "hypothesis": "将幅值的后若干位分成两部分归约，让迟到的叶子更靠近最终判决，不再复制异或。",
+    "guard": "所有幅值位必须且只需检查一次。相同符号时符号输出不做零抑制，低位宽要覆盖全部幅值。",
+    "trials": 299,
+    "above_l10": 0,
+    "prior_pp": 23.942177,
+    "best_pp": 23.788662,
+    "delta_pp": -0.153515,
+    "area_change": -1.197,
+    "delay_change": 18.5,
+    "reductions": [
+      23.955774,
+      39.369251
+    ],
+    "candidate": "d5241c07e745f52372bac0ea0cfb3bfe984c24ff2e9ff81dd3af628a9742e5b5",
+    "params": [
+      2080374784,
+      1,
+      1,
+      0
+    ],
+    "decision": "keep_l10",
+    "guidance": "仅调整归约树没有跨过映射器的局部最优，转向进位器本身。",
+    "previous_best": "l10_best",
+    "incremental_pp": -0.153515,
+    "retained": "l10_best"
+  },
+  {
+    "family": "post7",
+    "case": 7,
+    "hypothesis": "保留前五个块的提前修正。对最后两个块单独选择加一的分组，尝试将低位全一信号提前寄存。",
+    "guard": "寄存的全一标志与第二级原始和同步，最后一块仍须输出第 65 位。没有新的使能或气泡假设。",
+    "trials": 180,
+    "above_l10": 2,
+    "prior_pp": 28.523353,
+    "best_pp": 28.555427,
+    "delta_pp": 0.032074,
+    "area_change": 0.798,
+    "delay_change": -2.0,
+    "reductions": [
+      17.595116,
+      65.859564
+    ],
+    "candidate": "58279b779baf50999fbc7b88d700082b73d8a1a455590c9ed850d6684f313ade",
+    "params": [
+      [
+        4,
+        3
+      ],
+      0,
+      19,
+      0,
+      1
+    ],
+    "decision": "retain_for_proof",
+    "guidance": "最后两个块与前面各块的余量不同，可以独立调节加一分界。",
+    "previous_best": "l10_best",
+    "incremental_pp": 0.032074,
+    "retained": "post7"
+  },
+  {
+    "family": "selectbit8",
+    "case": 8,
+    "hypothesis": "目前将第 0、1、5 位用门控异或，其余用选择器。穷举其余四位的不同选择逻辑，再复查相邻位。",
+    "guard": "复位后除数可为 X，低两级仍为与或进位。只旁路差位路径，保留高位裁减条件、商位和空闲保持。",
+    "trials": 292,
+    "above_l10": 45,
+    "prior_pp": 16.412197,
+    "best_pp": 17.240976,
+    "delta_pp": 0.828778,
+    "area_change": 2.128,
+    "delay_change": -34.0,
+    "reductions": [
+      11.630888,
+      38.085106
+    ],
+    "candidate": "f19e8ae7097d1f44e629cafb3aebb0a57528233a2fd8c6bc507c11cf13f58a50",
+    "params": [
+      [
+        0,
+        0,
+        0,
+        0,
+        2,
+        0,
+        0
+      ],
+      8,
+      200,
+      5
+    ],
+    "decision": "retain_for_proof",
+    "guidance": "合并局部进位旁路和不同写门型，保留经过单独验证的最优实现。",
+    "previous_best": "trim8",
+    "incremental_pp": 0.016021,
+    "retained": "selectbit8"
+  },
+  {
+    "family": "start2",
+    "case": 2,
+    "hypothesis": "保留最低位半值判断。用不同的种子独立产生三个区域的进位，让长段传播与舍入决策并行。",
+    "guard": "低位为一时，最近偶数和最近远离的首次进位相同。不得将该条件用于最低位本身，非法模式仍要求全 X。",
+    "trials": 307,
+    "above_l10": 0,
+    "prior_pp": 12.413237,
+    "best_pp": 12.413237,
+    "delta_pp": 0.0,
+    "area_change": 0.0,
+    "delay_change": 0.0,
+    "reductions": [
+      -3.720238,
+      47.577855
+    ],
+    "candidate": "a24dd3e96b0acdc87c5a53047538a14e102885b06a6e9edbc0ce5d7a14f22bfc",
+    "params": [
+      [
+        0,
+        0,
+        0
+      ],
+      0,
+      0,
+      0
+    ],
+    "decision": "keep_l10",
+    "guidance": "多个前缀的控制扇出抵消并行收益，保留统一首进位。",
+    "previous_best": "l10_best",
+    "incremental_pp": 0.0,
+    "retained": "l10_best"
+  },
+  {
+    "family": "recode3",
+    "case": 3,
+    "hypothesis": "将内部借位按同号标志翻转后，不传播时可直接取 A。比较三段边界、选择输入与传播项的负载。",
+    "guard": "起始进位等于同号标志，和位用 p 异或新进位。同号时比较不可见，异号平局仍取第二个符号，保留模加为零的抑制。",
+    "trials": 356,
+    "above_l10": 0,
+    "prior_pp": 23.942177,
+    "best_pp": 22.928933,
+    "delta_pp": -1.013244,
+    "area_change": 16.492,
+    "delay_change": -56.5,
+    "reductions": [
+      19.871007,
+      43.311432
+    ],
+    "candidate": "eb9ed7c7a6fada6a94b0e53b540a2b6cd2b1d712a61b9cb89876b6d08593580d",
+    "params": [
+      4,
+      3,
+      0,
+      0,
+      1431655765,
+      0,
+      11,
+      8
+    ],
+    "decision": "keep_l10",
+    "guidance": "翻转借位导致传播项同时驱动和位、比较和进位，维持原来的独立异或。",
+    "previous_best": "l10_best",
+    "incremental_pp": -1.013244,
+    "retained": "l10_best"
+  },
+  {
+    "family": "factorpass5",
+    "case": 5,
+    "hypothesis": "将试减旁路的或与形式用到累加器，分别展开第 5 位与最高进位的选择条件。",
+    "guard": "只有在活动拍才能产生进位。非活动拍的生成项必须为零，原始传播项只能与已门控的进位组合。",
+    "trials": 225,
+    "above_l10": 0,
+    "prior_pp": 16.575786,
+    "best_pp": 16.575786,
+    "delta_pp": 0.0,
+    "area_change": 0.0,
+    "delay_change": 0.0,
+    "reductions": [
+      12.878788,
+      33.787973
+    ],
+    "candidate": "01060b693497e8c6d9c8e09319d104994db33464a814001f30848382dc4000df",
+    "params": [
+      2,
+      15,
+      0,
+      1,
+      0
+    ],
+    "decision": "keep_l10",
+    "guidance": "累加器还受两路输入使能限制，旁路形式不足以单独改善评分。",
+    "previous_best": "l10_best",
+    "incremental_pp": 0.0,
+    "retained": "l10_best"
+  }
+]

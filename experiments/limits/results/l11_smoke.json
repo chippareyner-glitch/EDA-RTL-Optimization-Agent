@@ -1,0 +1,53 @@
+{
+  "seed": 1511505647,
+  "rows": [
+    {
+      "case": 2,
+      "distinct": 307,
+      "cycles": 384,
+      "ref_sha256": "1d42362b0d09e1fc16e12aab9dfee39583fb9af141fc363710e35c959cc16873",
+      "stimuli_sha256": "c98b0bae56f9f68a5933f8537128fa4aaeed22c2fcb26d214acf00c155d1e36e",
+      "pool_sha256": "dc1a4ed69d676c57fb2eb6731ed753588fde570740ebd1698b2ac90c0ac95bb7"
+    },
+    {
+      "case": 3,
+      "distinct": 949,
+      "cycles": 64,
+      "ref_sha256": "ec8a083638dbd36009fa8dea9ebcfc6e080c8bd781905576a597edb70857c7ca",
+      "stimuli_sha256": "efaced640d5655de2d96186bb873742a517a30dabed957c9d0944f3d10efc318",
+      "pool_sha256": "458e9f54c404a9b5e1b22aabdb9fb57915357a974ecd84b3a56f2cb4088fa62f"
+    },
+    {
+      "case": 5,
+      "distinct": 225,
+      "cycles": 64,
+      "ref_sha256": "67067237d33fa00128ceb7f60c3139cc1daae46d5c4af1d3e0ba140e63846fa2",
+      "stimuli_sha256": "308f3940b39262ba53dcbbea1915d0e6508462914843af2b0bebb9cb4946c5da",
+      "pool_sha256": "cd85bf7d695b07cec5cf05ae48f920cb96459826043160dde0ac73931253ce57"
+    },
+    {
+      "case": 6,
+      "distinct": 302,
+      "cycles": 64,
+      "ref_sha256": "5ee34c8a8e29aa89ced8dba30da4a48974bf25f6fe366e2e447ec095fe67bda9",
+      "stimuli_sha256": "6871109219a3822e3dc9597b2f172a7badab89c97bdfc5f635b77dc0b476033c",
+      "pool_sha256": "2e50e4ec92c379001970710d8f2cc26173c08e11deaf9da6aab831e721abd194"
+    },
+    {
+      "case": 7,
+      "distinct": 180,
+      "cycles": 64,
+      "ref_sha256": "78ddd3f77dac5c273a906698773f19087d4a915c0a003857137188da4c26b8cb",
+      "stimuli_sha256": "2c1adc3dc0afb743ff9b076a36248035e127cd0117d258b6c85a9ef15c940d64",
+      "pool_sha256": "3795d51579a905535c147eac1a79929a157b35116edbbb1d71a9ff9fdee2a764"
+    },
+    {
+      "case": 8,
+      "distinct": 1208,
+      "cycles": 96,
+      "ref_sha256": "d0bb171e8b6b701ca34c40328e8ab1be03995b659726f9c98f88db00796918df",
+      "stimuli_sha256": "1bd9b77810eb440716c5b0536eaa4c60363b043058dba8635ae678bdf887a4b7",
+      "pool_sha256": "b9c4c766ede7b5ed4eafcdf96da6d09c697074813d1d0cf7b8ae36a07c4a33ed"
+    }
+  ]
+}

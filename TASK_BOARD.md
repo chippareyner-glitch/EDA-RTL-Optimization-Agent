@@ -145,3 +145,4 @@
 - [x] **L8** [Agent 经验与实测](experiments/limits/AGENT_PLAYBOOK.md)和[八题第八轮复验](experiments/limits/sta/l8/README.md)。接入通用共享译码规则，公开移位器本地 Agent 加权收益提高 4.6809 个百分点。独立双流程实验达到 18.8395，较 L7 提高 0.2316，八题验证通过 [DONE: Codex]
 - [x] **L9** [逐组经验及八题复验](experiments/limits/sta/l9/README.md)与[四条条件加减规则](experiments/limits/AGENT_PLAYBOOK.md)。八题双流程加权均值 18.9789，较 L8 提高 0.1393。公开减法器本地 Agent 的 ABC 收益由 4.6446 提至 18.1073，同次生成的候选经独立双流程复选达 22.6024 [DONE: Codex]
 - [x] **L10** [第十轮逐组经验和八题验证](experiments/limits/sta/l10/README.md)。固定双流程 19.2566，较 L9 提高 0.2778。NativeStaEvaluator 复算一致，补充[余数界与复位反例](experiments/limits/sta/l10/test_bounds.py) [DONE: Codex]
+- [x] **L11** [关键路径与写回联合搜索](experiments/limits/sta/l11/README.md)及[四态候选检查](experiments/limits/sta/l11/smoke11.py)。固定双流程八题均值 19.364241，较 L10 提高 0.107607，3,171 份不同候选通过短测试，八题最终文件通过独立验证 [DONE: Codex]
