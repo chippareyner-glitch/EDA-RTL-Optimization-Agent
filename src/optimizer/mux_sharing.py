@@ -299,8 +299,8 @@ def apply_mux_resource_sharing(doc: dict[str, Any], top: str, *, max_depth: int 
         ctype, signed_flag, wa, wb, wy = sigs[0]
         if ctype == "$mul" and (wa < 3 or wb < 3):
             return False
-        # Require at least one multiplier somewhere in the hoisted subtree so we don't churn
-        # pure add/mux trees that ABC/prefix already handle well.
+        # Hoist multipliers unconditionally (wa/wb >= 3) and wide add/sub units (wy >= 8)
+        # so mutually exclusive datapaths like `if (s) z = a+b; else z = c+d;` share one adder.
         def _subtree_has_mul(bits: list, d: int = 0) -> bool:
             if d > 6:
                 return False
@@ -316,7 +316,8 @@ def apply_mux_resource_sharing(doc: dict[str, Any], top: str, *, max_depth: int 
                 )
             return False
 
-        if not all(_subtree_has_mul(arm) for arm in arms):
+        is_wide_addsub = ctype in ("$add", "$sub") and wy >= 8
+        if not is_wide_addsub and not all(_subtree_has_mul(arm) for arm in arms):
             return False
 
         # Align commutative `$add`/`$mul` operands to maximize shared buses (e.g. `acc`).

@@ -32,7 +32,15 @@ from src.utils.verilog_helper import (
     top_name,
     uncomment,
 )
-from src.workflow.state import ElitePool, RunState, demo_verdict, improves, ppa_cost, sta_verdict
+from src.workflow.state import (
+    ElitePool,
+    RunState,
+    demo_verdict,
+    improves,
+    is_strict_feasible,
+    ppa_cost,
+    sta_verdict,
+)
 
 
 OBJECTIVE_CYCLE = ("area_and_delay", "area", "delay")
@@ -144,6 +152,8 @@ def run_case(rtl, out, *, top=None, tb=None, backend="local", rounds=10,
         "deferred_arith_seeds": [],
         "beam_seeds": [],
         "phase4_seeded_digests": set(),
+        "strict_best": None,
+        "strict_path": None,
         "working_source": source,
         "working_elab": source,
         "working_metrics": None,
@@ -612,6 +622,13 @@ def run_case(rtl, out, *, top=None, tb=None, backend="local", rounds=10,
                     ctx["working_metrics"] = dict(metrics)
                     ctx["working_cp"] = cp
 
+                if is_strict_feasible(metrics, state["baseline"], max_depth=max_depth) and (
+                    ctx["strict_best"] is None
+                    or improves(metrics, ctx["strict_best"], state["baseline"], max_depth)
+                ):
+                    ctx["strict_best"] = dict(metrics)
+                    ctx["strict_path"] = str(candidate_path)
+
                 if entry["accepted"]:
                     update = {"best": metrics, "path": candidate_path}
                     if cp:
@@ -782,6 +799,12 @@ def run_case(rtl, out, *, top=None, tb=None, backend="local", rounds=10,
                     rec["verified"] = passed
                     rec["message"] = diagnostic(sec_msg)
                     if passed:
+                        if is_strict_feasible(metrics, state["baseline"], max_depth=max_depth) and (
+                            ctx["strict_best"] is None
+                            or improves(metrics, ctx["strict_best"], state["baseline"], max_depth)
+                        ):
+                            ctx["strict_best"] = dict(metrics)
+                            ctx["strict_path"] = str(cand_path)
                         rec["accepted"] = True
                         state["best"] = metrics
                         state["path"] = str(cand_path)
@@ -899,10 +922,32 @@ def run_case(rtl, out, *, top=None, tb=None, backend="local", rounds=10,
         )
         # Ensure we include both lowest-cost and notable arithmetic families (cmp-sub / kogge-stone / cfz / spec-inc / sklansky).
         for item in arith_sorted:
-            if item["label"].startswith(("mux-mul-share", "late-cin-prefix-inc", "speculative-late-inc", "cfz-", "cmp-sub-all-sklansky", "cmp-sub-alt-odd", "kogge-stone-", "sklansky-level-opt")):
+            if item["label"].startswith(("mux-mul-share", "mcm-share", "late-cin-prefix-inc", "speculative-late-inc", "cfz-", "cmp-sub-all-sklansky", "cmp-sub-alt-odd", "kogge-stone-", "sklansky-level-opt")):
                 _add_beam_seed(item["label"], item["elab"], item["metrics"])
         for item in arith_sorted:
             _add_beam_seed(item["label"], item["elab"], item["metrics"])
+
+        # Optional cross-flow Top-3 recheck when STA_YOSYS is explicitly configured.
+        import os
+
+        sec_eval = None
+        if os.environ.get("STA_YOSYS", "").strip() and Path(os.environ["STA_YOSYS"].strip()).is_file():
+            from src.tools.sta_evaluator import NativeStaEvaluator
+
+            _sta_synth = NativeStaEvaluator(method="synth")
+            _sta_gen = NativeStaEvaluator(method="generic")
+
+            def _sec_eval(cand_path, work_dir):
+                target = gold if cand_path is None else cand_path
+                m1 = _sta_synth.evaluate(target, top, Path(work_dir) / "synth")
+                m2 = _sta_gen.evaluate(target, top, Path(work_dir) / "generic")
+                return {
+                    "area": (m1.area + m2.area) / 2.0,
+                    "delay_ps": (m1.delay_ps + m2.delay_ps) / 2.0,
+                    "depth": max(m1.depth, m2.depth),
+                }
+
+            sec_eval = _sec_eval
 
         beam_winner, beam_polish = run_pareto_beam(
             picked_seeds,
@@ -919,10 +964,28 @@ def run_case(rtl, out, *, top=None, tb=None, backend="local", rounds=10,
             seen_digests=seen,
             seen_struct=seen_struct,
             use_mockturtle=use_mockturtle,
+            strict_incumbent=ctx["strict_best"],
+            secondary_eval_fn=sec_eval,
         )
         if beam_winner is not None:
+            if is_strict_feasible(beam_winner["metrics"], state["baseline"], max_depth=max_depth) and (
+                ctx["strict_best"] is None
+                or improves(beam_winner["metrics"], ctx["strict_best"], state["baseline"], max_depth)
+                or sec_eval is not None
+            ):
+                ctx["strict_best"] = dict(beam_winner["metrics"])
+                ctx["strict_path"] = str(beam_winner["path"])
             state["best"] = beam_winner["metrics"]
             state["path"] = str(beam_winner["path"])
+
+    weighted_best_metrics = dict(state["best"])
+    if (
+        ctx["strict_path"] is not None
+        and ctx["strict_best"] is not None
+        and not is_strict_feasible(state["best"], state["baseline"], max_depth=max_depth)
+    ):
+        state["best"] = ctx["strict_best"]
+        state["path"] = ctx["strict_path"]
 
     dest = run_dir / "optimized.v"
     dest.write_bytes(Path(state["path"]).read_bytes())
@@ -950,6 +1013,7 @@ def run_case(rtl, out, *, top=None, tb=None, backend="local", rounds=10,
         "model": (client.active_model if isinstance(getattr(client, "active_model", None), str) else client.config.model) if client else None,
         "baseline": state["baseline"],
         "final": state["best"],
+        "weighted_best": weighted_best_metrics if weighted_best_metrics != state["best"] else None,
         "selection": "baseline_fallback" if fallback else "verified_candidate",
         "sta_verdict": sta_verdict(state["baseline"], state["best"], equivalent=True, is_fallback=fallback),
         "demo_verdict": demo_verdict(state["baseline"], state["best"], equivalent=True, is_fallback=fallback),

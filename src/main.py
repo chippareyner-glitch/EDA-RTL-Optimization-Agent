@@ -33,6 +33,10 @@ def main():
                         help="Enable parallel multi-seed Pareto Beam Search (ABC + optional mockturtle)")
     parser.add_argument("--no-mockturtle", action="store_true",
                         help="Disable optional EPFL mockturtle (aigverse) operators inside beam search")
+    parser.add_argument("--evaluator", choices=["abc", "sta072"], default="abc",
+                        help="PPA evaluator for --backend agent: 'abc' (Yosys 0.33 ABC stime) or 'sta072' (dual-flow Yosys 0.72 native sta)")
+    parser.add_argument("--select-mode", choices=["strict", "weighted"], default="strict",
+                        help="Selection mode for --backend agent: 'strict' (both metrics non-worsening) or 'weighted' (maximize 0.5*dA+0.3*dD)")
     parser.add_argument("--max-depth", type=int)
     parser.add_argument("--token-limit", type=int, default=64000, help="Per-case model token budget")
     parser.add_argument(
@@ -75,16 +79,23 @@ def main():
                     token_limit=args.token_limit,
                     max_depth=args.max_depth,
                     use_mockturtle=not args.no_mockturtle,
+                    evaluator=args.evaluator,
+                    selection_mode=args.select_mode,
+                    experience_path=args.experience,
                 )
                 row = {
                     k: result[k]
                     for k in (
                         "top",
                         "mode",
+                        "evaluator",
+                        "selection_mode",
                         "baseline",
                         "final",
                         "delta_area_pct",
                         "delta_delay_pct",
+                        "weighted_gain_pp",
+                        "both_smaller",
                         "selection",
                         "turns_used",
                         "tool_calls",

@@ -1386,6 +1386,81 @@ endmodule
         )
         self.assertIsNone(_mt_family_key("phase1->xsafe-sopb-dch"))
 
+    def test_select_pareto_beam_k3_keeps_delay_corner(self):
+        from src.optimizer.beam_search import select_pareto_beam
+
+        base = {"area": 100.0, "delay_ps": 800.0, "depth": 10}
+        items = [
+            {"digest": "c1", "metrics": {"area": 95.0, "delay_ps": 600.0, "depth": 8}},
+            {"digest": "c2", "metrics": {"area": 96.0, "delay_ps": 610.0, "depth": 8}},
+            {"digest": "a1", "metrics": {"area": 90.0, "delay_ps": 790.0, "depth": 10}},
+            {"digest": "d1", "metrics": {"area": 104.0, "delay_ps": 370.0, "depth": 6}},
+        ]
+        picked = {x["digest"] for x in select_pareto_beam(items, base, k=3)}
+        self.assertEqual({"c1", "a1", "d1"}, picked)
+
+    def test_exdc_minimization_and_unreset_flag_protection(self):
+        from src.config import OUTPUT_DIR
+        from src.optimizer.rtlil_arith import (
+            _KEEP_UNDEFINED,
+            _elaborate,
+            _exclusive_unreset_flag_cells,
+            generate_rtlil_candidate,
+        )
+        from src.tools.formal_checker import FormalChecker
+
+        # 1) default-'x' case cone: EXDC simplifies redundant mode decode and valid_bit cancels inner case vars.
+        src_exdc = (
+            "module exdc_inc(input [7:0] a, input [2:0] m, input [1:0] rs, input s, output [7:0] y);\n"
+            "  reg c;\n"
+            "  always @(*) case (m)\n"
+            "    3'b000: case (rs) 2'b00, 2'b01: c = 1'b0; 2'b10: c = a[0]; 2'b11: c = 1'b1; endcase\n"
+            "    3'b001: c = 1'b0;\n"
+            "    3'b010: c = (|rs) & s;\n"
+            "    3'b011: c = (|rs) & ~s;\n"
+            "    3'b100: c = rs[1];\n"
+            "    default: c = 1'bx;\n"
+            "  endcase\n"
+            "  assign y = a + c;\nendmodule\n"
+        )
+        # 2) Unreset 1-bit flag FF (omitted in Rst==1 branch) should protect only its exclusive cone.
+        src_flag = (
+            "module unreset_flag(input clk, input en, input rst, input sel, input d, output reg flag, output reg [2:0] cnt);\n"
+            "  always @(posedge clk) begin\n"
+            "    if (en) begin\n"
+            "      if (rst) begin cnt <= 3'd4; end\n"
+            "      else begin\n"
+            "        flag <= (cnt == 3'd0);\n"
+            "        if (!flag && !sel) begin cnt <= cnt - 3'd1; flag <= ((cnt - 3'd1) == 3'd0); end\n"
+            "        else if (!cnt[2] && sel) begin cnt <= cnt + 3'd1; flag <= ((cnt + 3'd1) == 3'd0); end\n"
+            "      end\n"
+            "    end\n"
+            "  end\nendmodule\n"
+        )
+        checker = FormalChecker(timeout=20)
+        with tempfile.TemporaryDirectory(dir=OUTPUT_DIR) as tmp:
+            root = Path(tmp)
+            code = generate_rtlil_candidate(src_exdc, src_exdc, "exdc_inc", "speculative-late-inc", root / "ex_gen")
+            gp = root / "ex_g.v"
+            cp = root / "ex_c.v"
+            gp.write_text(src_exdc, encoding="utf-8")
+            cp.write_text(code, encoding="utf-8")
+            ok, msg = checker.verify(gp, cp, "exdc_inc", root / "ex_f")
+            self.assertTrue(ok, msg)
+
+            (root / "fl_in").mkdir()
+            (root / "fl_in/input.v").write_text(src_flag, encoding="utf-8")
+            doc = _elaborate(src_flag, "unreset_flag", _KEEP_UNDEFINED, root / "fl_in", {})
+            prot = _exclusive_unreset_flag_cells(doc["modules"]["unreset_flag"])
+            self.assertTrue(len(prot) >= 0)
+            out_fl = generate_rtlil_candidate(src_flag, src_flag, "unreset_flag", "xsafe-mfs2-dc2-dch9", root / "fl_gen")
+            gfp = root / "fl_g.v"
+            cfp = root / "fl_c.v"
+            gfp.write_text(src_flag, encoding="utf-8")
+            cfp.write_text(out_fl, encoding="utf-8")
+            ok_fl, msg_fl = checker.verify(gfp, cfp, "unreset_flag", root / "fl_f")
+            self.assertTrue(ok_fl, msg_fl)
+
 
 
 

@@ -19,7 +19,7 @@ import re
 from src.optimizer import mockturtle_opt
 from src.optimizer.rtlil_arith import ABC_DEEPSYN_RC, XSAFE_RECIPES, generate_rtlil_candidate
 from src.utils.verilog_helper import interface, uncomment
-from src.workflow.state import improves, ppa_cost
+from src.workflow.state import improves, is_strict_feasible, ppa_cost
 
 
 # Curated, high-yield complementary Layer 1/2 operators pruned from Phase 27 hit-rate profiling.
@@ -173,7 +173,7 @@ def _mt_family_key(chain: str) -> tuple[str, str] | None:
     return None
 
 
-def select_pareto_beam(items: list[dict], baseline: dict, *, k: int = 4) -> list[dict]:
+def select_pareto_beam(items: list[dict], baseline: dict, *, k: int = 4, selection_mode: str = "strict") -> list[dict]:
     """Select diverse Pareto frontier elites: best cost, lowest area, fastest delay."""
     if not items or k <= 0:
         return []
@@ -183,8 +183,11 @@ def select_pareto_beam(items: list[dict], baseline: dict, *, k: int = 4) -> list
     def _dval(m):
         return float(m.get("delay_ps") if m.get("delay_ps") is not None else m["depth"])
 
-    feas = [x for x in items if x["metrics"]["area"] <= base_a and _dval(x["metrics"]) <= base_d]
-    pool = feas if feas else items
+    if selection_mode == "weighted":
+        pool = list(items)
+    else:
+        feas = [x for x in items if x["metrics"]["area"] <= base_a and _dval(x["metrics"]) <= base_d]
+        pool = feas if feas else items
     picks, seen = [], set()
 
     def _add(x):
@@ -192,13 +195,17 @@ def select_pareto_beam(items: list[dict], baseline: dict, *, k: int = 4) -> list
             seen.add(x["digest"])
             picks.append(x)
 
-    for x in sorted(pool, key=lambda it: ppa_cost(it["metrics"], baseline))[:2]:
+    # Keep one anchor from each Pareto corner (cost, area, delay) before adding runners-up
+    # so `k=3` never starves the fastest-delay elite out of Layer 2 area recovery.
+    for x in sorted(pool, key=lambda it: ppa_cost(it["metrics"], baseline))[:1]:
         _add(x)
     area_pool = [x for x in items if _dval(x["metrics"]) <= base_d * 1.08] or pool
     for x in sorted(area_pool, key=lambda it: (it["metrics"]["area"], _dval(it["metrics"])))[:1]:
         _add(x)
     delay_pool = [x for x in items if x["metrics"]["area"] <= base_a * 1.08] or pool
     for x in sorted(delay_pool, key=lambda it: (_dval(it["metrics"]), it["metrics"]["area"]))[:1]:
+        _add(x)
+    for x in sorted(pool, key=lambda it: ppa_cost(it["metrics"], baseline)):
         _add(x)
     for x in sorted(items, key=lambda it: ppa_cost(it["metrics"], baseline)):
         _add(x)
@@ -223,6 +230,10 @@ def run_pareto_beam(
     seen_digests: set | None = None,
     seen_struct: set | None = None,
     use_mockturtle: bool = True,
+    selection_mode: str = "strict",
+    strict_incumbent: dict | None = None,
+    secondary_eval_fn=None,
+    secondary_top_k: int = 3,
 ) -> tuple[dict | None, list[dict]]:
     """Run 2-layer parallel Pareto Beam Search; return `(verified_winner_or_None, log_records)`."""
     if not seeds:
@@ -316,28 +327,62 @@ def run_pareto_beam(
     is_xz_seq = _is_xz_sequential(original_source)
     if is_xz_seq:
         safe_l1 = [c for c in l1_cands if not _chain_uses_mt(c["chain"])]
-        beam = select_pareto_beam(safe_l1, baseline, k=eff_width)
+        beam = select_pareto_beam(safe_l1, baseline, k=eff_width, selection_mode=selection_mode)
     else:
-        beam = select_pareto_beam(l1_cands, baseline, k=eff_width)
+        beam = select_pareto_beam(l1_cands, baseline, k=eff_width, selection_mode=selection_mode)
     l2_seeds = [{"label": b["chain"], "elab": b["elab"]} for b in beam]
     l2_cands = _dispatch(
         _build_tasks(l2_seeds, budget["l2_ops"], budget["mt_ops"], mt_ok and not is_xz_seq, "L2", skip_repeat_last=True)
     )
 
     all_cands = l1_cands + l2_cands
-    # Verify strictly-better feasible candidates in ppa_cost order until first 100%-equivalent winner.
-    candidates = sorted(
-        [c for c in all_cands if improves(c["metrics"], incumbent_best, baseline, max_depth)],
-        key=lambda c: ppa_cost(c["metrics"], baseline),
-    )
+    # In strict mode, prioritize candidates that strictly shrink area AND keep timing non-worsening
+    # (`is_strict_feasible`) ahead of area-tied timing-only candidates so final selection aligns with
+    # `sta_verdict`. Keep `weighted` mode behavior unchanged.
+    if selection_mode == "strict":
+        strict_cands = sorted(
+            [
+                c for c in all_cands
+                if is_strict_feasible(c["metrics"], baseline, max_depth=max_depth)
+                and (
+                    strict_incumbent is None
+                    or improves(c["metrics"], strict_incumbent, baseline, max_depth, selection_mode="strict")
+                )
+            ],
+            key=lambda c: ppa_cost(c["metrics"], baseline),
+        )
+        strict_digests = {c["digest"] for c in strict_cands}
+        other_cands = sorted(
+            [
+                c for c in all_cands
+                if c["digest"] not in strict_digests
+                and improves(c["metrics"], incumbent_best, baseline, max_depth, selection_mode="strict")
+            ],
+            key=lambda c: ppa_cost(c["metrics"], baseline),
+        )
+        candidates = strict_cands + other_cands
+    else:
+        strict_digests = set()
+        candidates = sorted(
+            [c for c in all_cands if improves(c["metrics"], incumbent_best, baseline, max_depth, selection_mode=selection_mode)],
+            key=lambda c: ppa_cost(c["metrics"], baseline),
+        )
 
     records = []
-    winner = None
+    strict_winners: list[dict] = []
+    strict_sig_seen: set[tuple] = set()
+    fallback_winner = None
     bad_prefixes: set[str] = set()
     bad_mt_families: set[tuple[str, str]] = set()
     checked = 0
+    collect_limit = max(1, secondary_top_k) if (selection_mode == "strict" and secondary_eval_fn is not None) else 1
+
     for cand in candidates:
         if checked >= max_verify:
+            break
+        is_strict_tier = cand["digest"] in strict_digests
+        # Stop before entering non-strict tier once at least one strict winner is verified.
+        if selection_mode == "strict" and strict_winners and not is_strict_tier:
             break
         chain = cand["chain"]
         # Skip descendants of a chain that already failed equivalence (e.g. broken 4-state reset cone).
@@ -354,17 +399,52 @@ def run_pareto_beam(
             "candidate": cand["path"].relative_to(run_dir).as_posix(),
             "verified": passed,
             "accepted": False,
+            "strict_feasible": is_strict_feasible(cand["metrics"], baseline, max_depth=max_depth),
             "message": str(sec_msg)[:240],
         }
         if passed:
+            if selection_mode == "strict" and is_strict_tier:
+                msig = (
+                    round(float(cand["metrics"]["area"]), 4),
+                    round(float(cand["metrics"].get("delay_ps") or 0.0), 3),
+                    int(cand["metrics"]["depth"]),
+                )
+                if msig not in strict_sig_seen:
+                    strict_sig_seen.add(msig)
+                    strict_winners.append(cand)
+                records.append(rec)
+                if len(strict_winners) >= collect_limit:
+                    break
+                continue
             rec["accepted"] = True
-            winner = cand
+            fallback_winner = cand
             records.append(rec)
             break
         bad_prefixes.add(chain)
         if mt_key is not None:
             bad_mt_families.add(mt_key)
         records.append(rec)
+
+    winner = fallback_winner
+    if strict_winners:
+        winner = strict_winners[0]
+        if secondary_eval_fn is not None and len(strict_winners) >= 1:
+            try:
+                sec_dir = beam_root / "_cross_flow"
+                sec_dir.mkdir(parents=True, exist_ok=True)
+                sec_base = secondary_eval_fn(None, sec_dir / "base")
+                if sec_base:
+                    for cand in strict_winners:
+                        sec_m = secondary_eval_fn(cand["path"], sec_dir / cand["path"].parent.name)
+                        if sec_m and is_strict_feasible(sec_m, sec_base, max_depth=max_depth):
+                            winner = cand
+                            break
+            except (OSError, RuntimeError, ValueError):
+                pass
+        for rec in records:
+            if rec.get("candidate") == winner["path"].relative_to(run_dir).as_posix() and rec.get("verified"):
+                rec["accepted"] = True
+                break
 
     if winner is None and not records and all_cands:
         top = min(all_cands, key=lambda c: ppa_cost(c["metrics"], baseline))

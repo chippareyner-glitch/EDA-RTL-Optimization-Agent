@@ -394,6 +394,98 @@ def merge_opposite_cases(source, top):
     return pair.sub(rewrite, code)
 
 
+def retime_input_regs(source, top):
+    """Move a uniform combinational reduction ahead of its output FF when fed by pure delay FFs.
+
+    Handles `always @(posedge clk) begin r1 <= i1; r2 <= i2; ... dst <= r1 + r2 + ...; end`
+    with zero reset and zero other fanout on `r_k`, preserving exact cycle latency while
+    removing redundant input flip-flops.
+    """
+    code = uncomment(source)
+    spec = interface(source, top)
+    in_ports = {n: shape for n, (d, shape, dims) in spec.ports.items() if d == "input" and not dims}
+    mod_m = re.search(rf"\bmodule\s+{re.escape(top)}\b.*?\bendmodule\b", code, re.S)
+    if not mod_m:
+        return code
+    body = mod_m.group()
+    proc_m = re.search(
+        rf"always\s*@\s*\(\s*posedge\s+({IDENT})\s*\)\s*begin(.*?)end\b",
+        body,
+        re.S,
+    )
+    if not proc_m:
+        return code
+    stmts_text = proc_m[2]
+    # Collect pure non-blocking statements only (no if/case/loops inside this simple block).
+    if re.search(r"\b(?:if|else|case|for|while)\b", stmts_text):
+        return code
+    nb_stmts = re.findall(rf"({IDENT})\s*<=\s*([^;]+);", stmts_text)
+    if len(nb_stmts) < 3 or len(nb_stmts) != stmts_text.count("<="):
+        return code
+
+    # Identify pure `reg_k <= in_k;` delays where `in_k` is an input port.
+    reg_to_in = {}
+    red_stmt = None
+    for lhs, rhs in nb_stmts:
+        rhs_s = rhs.strip()
+        if re.fullmatch(IDENT, rhs_s) and rhs_s in in_ports:
+            reg_to_in[lhs] = rhs_s
+        elif red_stmt is None:
+            red_stmt = (lhs, rhs_s)
+        else:
+            return code
+    if red_stmt is None or len(reg_to_in) < 2:
+        return code
+    dst, rhs_expr = red_stmt
+    # Require uniform operator (+, &, |, ^) over the delay registers only.
+    ops = re.findall(r"[+&|^]", rhs_expr)
+    terms = [t.strip() for t in re.split(r"[+&|^]", rhs_expr)]
+    if not ops or len(set(ops)) != 1 or len(terms) < 2:
+        return code
+    if not all(t in reg_to_in for t in terms):
+        return code
+
+    # Check declared widths match input port widths, and confirm zero other reads of `reg_k`.
+    reg_shapes = {}
+    for shape, decls in re.findall(r"\b(?:reg|logic)\s*(?:signed\s+)?(\[[^]]+\])?\s*([^;]+);", body):
+        for nm in (x.strip() for x in decls.split(",")):
+            if re.fullmatch(IDENT, nm):
+                reg_shapes[nm] = (shape or "").replace(" ", "")
+    for rk, ik in reg_to_in.items():
+        if rk not in reg_shapes or reg_shapes[rk] != in_ports[ik]:
+            return code
+    # Ensure none of the moved registers are referenced outside the reduction RHS + their own LHS + decl.
+    outside = body[: proc_m.start()] + body[proc_m.end() :]
+    outside_no_decl = re.sub(r"\b(?:reg|logic)\s*(?:signed\s+)?(?:\[[^]]+\])?\s*[^;]+;", "", outside)
+    for rk in terms:
+        if re.search(rf"\b{re.escape(rk)}\b", outside_no_decl):
+            return code
+    if dst in reg_to_in:
+        return code
+
+    op = f" {ops[0]} "
+    new_rhs = op.join(reg_to_in[t] for t in terms)
+    pipe_reg = f"opt_ret_{dst}"
+    if re.search(rf"\b{re.escape(pipe_reg)}\b", body):
+        return code
+    dst_shape = reg_shapes.get(dst, "")
+    if not dst_shape and dst in spec.ports:
+        dst_shape = spec.ports[dst][1]
+    pipe_decl = f"reg {dst_shape} {pipe_reg};" if dst_shape else f"reg {pipe_reg};"
+    new_stmts = [f"        {lhs} <= {rhs.strip()};" for lhs, rhs in nb_stmts if lhs not in set(terms) and lhs != dst]
+    new_stmts.append(f"        {pipe_reg} <= {new_rhs};")
+    new_stmts.append(f"        {dst} <= {pipe_reg};")
+    new_proc = f"{pipe_decl}\n    always @(posedge {proc_m[1]}) begin\n" + "\n".join(new_stmts) + "\n    end"
+    new_body = body[: proc_m.start()] + new_proc + body[proc_m.end() :]
+    return code[: mod_m.start()] + new_body + code[mod_m.end() :]
+
+
+def fsm_state_min_rule(source, top):
+    from src.optimizer.fsm_min import minimize_fsm_states
+
+    return minimize_fsm_states(source, top)
+
+
 def apply_verified_aspen_rules(source, top):
     """Apply formally verified, PPA-positive Lean ASPEN rules (seed + LLM-discovered)."""
     from src.config import OUTPUT_DIR
@@ -429,6 +521,8 @@ SOURCE_RULES = [
     ("natural-counter-wrap", natural_counter_wrap),
     ("gate-accumulator-input", gate_accumulation_input),
     ("factor-case-table", simplify_small_cases),
+    ("fsm-state-min", fsm_state_min_rule),
+    ("retime-input-regs", retime_input_regs),
     ("pipeline-partial-sums", pipeline_partial_sums),
     ("compact-msb-pointer", compact_msb_pointer_array),
     ("conditional-negate", negate_muxes),
@@ -443,8 +537,12 @@ NETLIST_RULES = [
 ]
 
 RTLIL_ARITH_RULES = [
+    "shared-shift-decode",
+    "share-carry-borrow",
+    "share-borrow-compare",
     "native-multiplier",
     "mux-mul-share",
+    "mcm-share",
     "egglog-eqsat",
     "speculative-late-inc",
     "late-cin-prefix-inc",

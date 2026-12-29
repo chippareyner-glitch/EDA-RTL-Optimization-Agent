@@ -208,7 +208,7 @@ def generate_mockturtle_candidate(
         )
     else:
         submod = f"{top}__core2s"
-        if not partition_2state_subcircuit(doc, top, submod):
+        if not partition_2state_subcircuit(doc, top, submod, protect_unreset_flags=has_seq):
             raise ValueError(f"No 2-state combinational core for {mt_op}")
         doc["modules"][submod] = _aiger_roundtrip(doc["modules"][submod], submod, mt_op, work, timeout=timeout)
         (work / "part_opt.json").write_text(json.dumps(doc), encoding="utf-8")

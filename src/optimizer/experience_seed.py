@@ -18,6 +18,21 @@ from src.optimizer.reflector import classify_failure
 
 # Concise, design-independent strategy descriptions + intrinsic tags for verified local transform labels.
 RULE_DESCRIPTIONS = {
+    "share-borrow-compare": (
+        ("mux_arith", "subtract", "compare", "add"),
+        "Compute both magnitudes in parallel and reuse the widened difference's borrow and an equality check.",
+        "A sign-controlled add/subtract path whose strict greater-than comparison selects the output sign.",
+    ),
+    "share-carry-borrow": (
+        ("mux_arith", "subtract", "compare", "add"),
+        "Share carry and borrow propagation using the operand XOR and bypass fully propagating groups.",
+        "Unsigned magnitude addition for opposite signs, subtraction for equal signs, verified sign routing.",
+    ),
+    "shared-shift-decode": (
+        ("mux", "shift"),
+        "Decode two shift bits once and reuse upper selections across logical right-shift output banks.",
+        "Fixed-width unsigned zero-filling logical right shifter with no explicit don't-cares.",
+    ),
     "shift-stage-order": (
         ("mux", "shift"),
         "Order variable barrel-shifter mux stages from smallest shift amount (1,2,4) upward to shorten mux decoding.",
@@ -83,6 +98,61 @@ RULE_DESCRIPTIONS = {
         "Apply X-safe SAT-aware gate sharing on isolated 2-state subcircuits.",
         "Large combinational cones with repeated subexpressions and strict 4-state preservation.",
     ),
+    "run_round_plan": (
+        ("mux", "add", "explicit_x"),
+        "Factor rounding advance/up, decouple bit-0 tie logic from bit-1 carry, and tune prefix skip taps + AOI bits.",
+        "Combinational IEEE-style rounding incrementer preserving exact illegal-mode x propagation.",
+    ),
+    "run_comb_div_plan": (
+        ("compare", "subtract", "mux_arith"),
+        "Share inverted divisor ~B across stages, reuse subtracter delta as carry-MUX select, split strict compare (STA vs ABC split differs).",
+        "Combinational unsigned restoring shift-subtract divider preserving div-by-zero and strict > semantics.",
+    ),
+    "run_radix_div_plan": (
+        ("register", "add", "mux_arith"),
+        "Replace saved operand buses with 2 sign FFs, drop redundant NEG_DIVISOR MSB, derive start_cnt=|cnt, split cycle enables, keep 4-state res_valid mux.",
+        "Iterative radix-2 signed/unsigned divider with valid/ready handshake; verify with inductive state-relation proof.",
+    ),
+    "run_accum_plan": (
+        ("register", "add", "counter_wrap"),
+        "Use compact 3-bit phase state encoding, remove dead duplicate regs, tune ungated_p, skip_group, and CMOS g=g&p absorption (absorb_gp).",
+        "Multi-cycle gated unsigned accumulator preserving async reset, bubbles, and output hold.",
+    ),
+    "run_stack_plan": (
+        ("register", "compare", "explicit_x"),
+        "Encode shallow LIFO occupancy as monotonic thermometer levels with tunable slot polarity inv_mask and pop-clear elision.",
+        "Shallow power-of-two LIFO preserving EN-gated reset, FULL hold across reset, and invalid-read X; prove via state relation.",
+    ),
+    "run_pipe_adder_plan": (
+        ("register", "add", "pipeline_regs"),
+        "Split wide pipelined adder into reset-free DFF_X1 chunk partial sums with gated result_q; compare kogge_keep/block_skip/kogge_stone and OR carry-out.",
+        "Multi-stage pipelined wide adder preserving cycle latency, valid/bubbles, reset, and non-default parameter overrides.",
+    ),
+    "run_carry_borrow_plan": (
+        ("mux_arith", "subtract", "compare", "add"),
+        "Compare shared carry/borrow (skip geometry + polarity tuned per evaluator) against parallel widened borrow; add mux_sign and start_at_first.",
+        "Conditional unsigned magnitude add/sub with verified tie-to-second-operand and zero-sign rules.",
+    ),
+    "speculative-late-inc": (
+        ("mux", "add"),
+        "Precompute group all-ones propagate flags before a late-arriving rounding/carry-in bit.",
+        "Combinational incrementer where cin arrives late relative to the wide operand.",
+    ),
+    "late-cin-prefix-inc": (
+        ("mux", "add"),
+        "Restructure late-carry-in incrementer using parallel-prefix propagate trees.",
+        "Combinational incrementer with late carry-in and timing slack.",
+    ),
+    "cmp-sub-alt-odd": (
+        ("compare", "subtract"),
+        "Alternate fast prefix and compact native compare-subtract stages to balance depth and area.",
+        "Chained unsigned compare-subtract stages (restoring divider or similar).",
+    ),
+    "mux-mul-share": (
+        ("multiply", "mux", "add"),
+        "Share common shift-add/multiplier terms across mux-selected constant products.",
+        "Muxed constant multiplications sharing common power-of-two factors.",
+    ),
 }
 
 # Fixed, manually authored baseline skills for Group B of the A/B/C ablation.
@@ -108,6 +178,166 @@ MANUAL_FIXED_SKILLS = [
         "Unsigned or matching-signedness fixed-width arithmetic.",
     ),
 ]
+
+
+# Distilled pre-L10 general lessons & negative-transfer warnings (strictly design-independent; zero L10 input).
+PRE_L10_GENERAL_LESSONS = [
+    (
+        ("compare", "subtract", "mux_arith"),
+        "anti_pattern",
+        "NEGATIVE_TRANSFER",
+        "Do not transfer sign-magnitude comparator a/~b polarity swapping into shared-divisor restoring dividers (zero/negative gain).",
+        "Chained unsigned restoring dividers where divisor B is shared across stages.",
+        False,
+    ),
+    (
+        ("register", "add", "mux_arith"),
+        "anti_pattern",
+        "FORMAL_FAIL",
+        "Do not delete the idle/valid guard in iterative dividers; formal induction rejects unguarded remainder updates.",
+        "Iterative radix-2 signed/unsigned dividers with valid/ready handshake.",
+        True,
+    ),
+    (
+        ("register", "add", "pipeline_regs"),
+        "anti_pattern",
+        "SIM_FAIL",
+        "Inside a generate block wrapping an output port, use an internal reg (`pa_o_en`) plus `assign o_en = pa_o_en` instead of assigning `o_en <=` directly (iverilog rejects net l-values).",
+        "Parameterized Verilog generate-wrapped sequential modules verified by iverilog.",
+        True,
+    ),
+    (
+        ("mux", "add", "subtract"),
+        "skill",
+        "",
+        "Parameter winners invert across evaluators (plain native STA vs ABC dc2;&dch); always re-measure skip/split/polarity knobs on the active evaluator.",
+        "Parameterized arithmetic transforms targeting Nangate45 area+delay.",
+        False,
+    ),
+    (
+        ("multiply", "mux", "add"),
+        "skill",
+        "",
+        "When muxing two constant multiples sharing a base, factor `base + sel*(diff<<k)` and test an explicit 3:2 CSA + single CPA seed into Pareto beam search.",
+        "Unsigned combinational muxed constant multipliers where no overflow occurs.",
+        False,
+    ),
+]
+
+
+def _extract_agent_lessons(rep, rp, store, stats, exclude, seen_anti_keys):
+    """Mine verified winners and formal/sim anti-patterns from `--backend agent` report.json."""
+    top = str(rep.get("top", ""))
+    family = _norm_family(rp, top)
+    if family in exclude or top.lower() in exclude:
+        stats["skipped_excluded"] += 1
+        return
+    gold_file = rp.parent / "gold.v"
+    if not gold_file.is_file():
+        return
+    base_src = gold_file.read_text(encoding="utf-8-sig")
+    design_id = fingerprint(base_src)
+    struct_tags = structural_features(base_src)
+    base_metrics = rep.get("baseline") or {}
+    final_metrics = rep.get("final") or {}
+    opt_file = rp.parent / "optimized.v"
+    win_label = str(rep.get("winner_label", ""))
+
+    if rep.get("selection") == "verified_candidate" and opt_file.is_file() and final_metrics:
+        cand_src = opt_file.read_text(encoding="utf-8-sig")
+        matched_key = None
+        for a in rep.get("actions") or []:
+            res = a.get("result") or {}
+            cp = res.get("checkpoint") or res.get("winner") or {}
+            if cp.get("label") == win_label:
+                if a.get("tool") in RULE_DESCRIPTIONS:
+                    matched_key = a["tool"]
+                elif a.get("tool") == "run_arith_pass" and a.get("args", {}).get("op") in RULE_DESCRIPTIONS:
+                    matched_key = a["args"]["op"]
+                elif a.get("tool") == "propose_verilog_rewrite":
+                    strat = str(a.get("args", {}).get("hypothesis") or a.get("args", {}).get("rationale") or "").strip()
+                    cond = str(a.get("args", {}).get("guard") or "Verify 4-state equivalence and edge cases.").strip()
+                    if strat:
+                        tags = tuple(sorted(struct_tags))[:4] or ("mux",)
+                        store.record(
+                            Skill(tags, strat[:200], cond[:140]),
+                            design_id, base_src, cand_src, base_metrics, final_metrics, str(rp),
+                            source="agent_rewrite", design_family=family, allow_seed=True,
+                        )
+                        stats["llm_skills"] += 1
+                        matched_key = "__recorded__"
+                break
+        if matched_key is None and win_label.startswith("beam:"):
+            # Follow beam winner chain back to the originating tool or propose_verilog_rewrite seed.
+            actions = rep.get("actions") or []
+            cp_action = {}
+            for a in actions:
+                res = a.get("result") or {}
+                cp = res.get("checkpoint") or res.get("winner") or {}
+                if cp.get("id"):
+                    cp_action[cp["id"]] = a
+            cur_id = win_label.split("->", 1)[0].replace("beam:", "").strip()
+            visited = set()
+            while cur_id and cur_id not in visited:
+                visited.add(cur_id)
+                a = cp_action.get(cur_id)
+                if not a:
+                    break
+                if a.get("tool") in RULE_DESCRIPTIONS:
+                    matched_key = a["tool"]
+                    break
+                if a.get("tool") == "run_arith_pass" and a.get("args", {}).get("op") in RULE_DESCRIPTIONS:
+                    matched_key = a["args"]["op"]
+                    break
+                if a.get("tool") == "propose_verilog_rewrite":
+                    strat = str(a.get("args", {}).get("hypothesis") or a.get("args", {}).get("rationale") or "").strip()
+                    cond = str(a.get("args", {}).get("guard") or "Verify 4-state equivalence and edge cases.").strip()
+                    if strat:
+                        tags = tuple(sorted(struct_tags))[:4] or ("mux",)
+                        store.record(
+                            Skill(tags, strat[:200], cond[:140]),
+                            design_id, base_src, cand_src, base_metrics, final_metrics, str(rp),
+                            source="agent_rewrite", design_family=family, allow_seed=True,
+                        )
+                        stats["llm_skills"] += 1
+                        matched_key = "__recorded__"
+                    break
+                if a.get("tool") == "run_pareto_beam":
+                    chain = str((a.get("result") or {}).get("chain") or "")
+                    cur_id = chain.split("->", 1)[0].strip() if chain else ""
+                else:
+                    break
+        if matched_key and matched_key != "__recorded__":
+            rule_tags, strat, cond = RULE_DESCRIPTIONS[matched_key]
+            merged_tags = tuple(sorted(set(rule_tags) | ({"register"} if "register" in struct_tags else set())))[:4]
+            store.record(
+                Skill(merged_tags, strat, cond),
+                design_id, base_src, cand_src, base_metrics, final_metrics, str(rp),
+                source="agent_tool", design_family=family, allow_seed=True,
+            )
+            stats["rule_skills"] += 1
+
+    # Mine real FORMAL_FAIL / SIM_FAIL anti-patterns from agent rewrites.
+    for a in rep.get("actions") or []:
+        if a.get("tool") != "propose_verilog_rewrite":
+            continue
+        res = a.get("result") or {}
+        if res.get("verified") is False:
+            msg = str(res.get("verify_msg") or "")
+            ftag, _ = classify_failure(msg)
+            avoid, cond = _extract_anti_pattern_text(ftag, top, msg)
+            if not avoid:
+                continue
+            akey = (family, ftag, avoid)
+            if akey in seen_anti_keys:
+                continue
+            seen_anti_keys.add(akey)
+            store.record_anti_pattern(
+                tuple(sorted(struct_tags))[:4] or ("mux",),
+                avoid, cond, design_id, ftag, f"{rp.name}:agent_rw:T{a.get('turn')}",
+                sequential=("register" in struct_tags), source="agent_archive", design_family=family,
+            )
+            stats["anti_patterns"] += 1
 
 
 def _extract_anti_pattern_text(failure_tag, top, message):
@@ -171,6 +401,9 @@ def build_seed_store(archives, out_db, *, prior_skill_dbs=(), exclude_families=(
             try:
                 rep = json.loads(rp.read_text(encoding="utf-8"))
             except (OSError, ValueError):
+                continue
+            if "actions" in rep and "rounds" not in rep:
+                _extract_agent_lessons(rep, rp, store, stats, exclude, seen_anti_keys)
                 continue
             top = str(rep.get("top", ""))
             family = _norm_family(rp, top)
@@ -279,6 +512,26 @@ def build_seed_store(archives, out_db, *, prior_skill_dbs=(), exclude_families=(
                 skill, design, fake_parent, fake_cand,
                 {"area": ab, "depth": db_}, {"area": aa, "depth": da}, ev,
                 source="llm_seed", design_family=fam, struct_tags=tags, allow_seed=True,
+            )
+            stats["llm_skills"] += 1
+
+    # Seed distilled pre-L10 general lessons & negative-transfer anti-patterns.
+    for tags, kind, ftag, text, cond, seq in PRE_L10_GENERAL_LESSONS:
+        if kind == "anti_pattern":
+            akey = ("pre_l10", ftag, text)
+            if akey not in seen_anti_keys:
+                seen_anti_keys.add(akey)
+                store.record_anti_pattern(
+                    tags, text, cond, "pre_l10_lesson", ftag, "pre_l10_playbook",
+                    sequential=seq, source="pre_l10_playbook", design_family="",
+                )
+                stats["anti_patterns"] += 1
+        else:
+            fake_parent = ("always @(posedge clk) q <= d;\n" if seq else "") + "// pre-l10 lesson"
+            store.record(
+                Skill(tags, text, cond), "pre_l10_lesson", fake_parent, "// pre-l10",
+                {"area": 100.0, "depth": 10}, {"area": 95.0, "depth": 10}, "pre_l10_playbook",
+                source="pre_l10_playbook", design_family="", struct_tags=tags, allow_seed=True,
             )
             stats["llm_skills"] += 1
 

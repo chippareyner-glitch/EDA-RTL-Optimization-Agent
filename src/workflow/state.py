@@ -64,21 +64,51 @@ def ppa_cost(metrics, baseline):
     return round(w.weight_area * area_ratio + w.weight_delay * timing_ratio, 9)
 
 
-def improves(candidate, best, baseline, max_depth=None):
+def weighted_gain_pp(metrics, baseline):
+    """Return weighted hardware gain in percentage points: 50*(1-A/A0) + 30*(1-T/T0)."""
+    w = scoring_weights
+    ba = max(float(baseline.get("area", 1.0)), 1e-9)
+    a_gain = (1.0 - float(metrics["area"]) / ba) * 100.0 if baseline.get("area", 0) > 0 else 0.0
+    if _has_delay_ps(metrics, baseline) and float(baseline["delay_ps"]) > 0:
+        t_gain = (1.0 - float(metrics["delay_ps"]) / float(baseline["delay_ps"])) * 100.0
+    else:
+        bd = max(float(baseline.get("depth", 1.0)), 1.0)
+        t_gain = (1.0 - float(metrics["depth"]) / bd) * 100.0 if baseline.get("depth", 0) > 0 else 0.0
+    return round(w.weight_area * a_gain + w.weight_delay * t_gain, 5)
+
+
+def is_strict_feasible(metrics, baseline, *, max_depth=None):
+    """Return True iff candidate strictly shrinks area without worsening timing."""
+    if not isinstance(metrics, dict) or not isinstance(baseline, dict):
+        return False
+    if float(metrics["area"]) >= float(baseline["area"]) - 1e-9:
+        return False
+    if max_depth is not None:
+        return int(metrics["depth"]) <= int(max_depth)
+    if _has_delay_ps(metrics, baseline):
+        return float(metrics["delay_ps"]) <= float(baseline["delay_ps"]) + 1e-6
+    return int(metrics["depth"]) <= int(baseline["depth"])
+
+
+def improves(candidate, best, baseline, max_depth=None, *, selection_mode="strict"):
     """Check whether candidate strictly improves incumbent under timing & area guardrails.
 
-    1. Timing constraint comes first:
-       - When `max_depth` is explicitly set, enforce `depth <= max_depth`.
-       - Otherwise, when real Liberty `delay_ps` is available on baseline/best/candidate,
-         never accept `delay_ps` worse than `baseline["delay_ps"]` (TA STA criterion).
-       - Otherwise, fall back to `depth <= baseline["depth"]`.
-    2. When `max_depth` is unset, never accept area worse than `baseline["area"]`
-       so every accepted design satisfies non-worsening area AND non-worsening timing.
-    3. Among feasible designs, rank by course-weighted normalized PPA cost
-       `0.5 * (area / base_area) + 0.3 * (timing / base_timing)`, breaking ties by
-       smaller area, then smaller timing (`delay_ps` if present), then smaller depth.
+    `selection_mode="strict"` (default): enforces non-worsening area AND non-worsening timing
+    when `max_depth` is unset.
+    `selection_mode="weighted"`: ranks purely by weighted hardware cost `0.5*(A/A0) + 0.3*(T/T0)`
+    (allowing single-metric trade-offs, matching L5-L9 dual-flow STA experiments).
     """
     use_delay = (max_depth is None) and _has_delay_ps(candidate, best, baseline)
+    if selection_mode == "weighted":
+        if max_depth is not None and candidate["depth"] > max_depth:
+            return False
+
+        def rank_w(m):
+            timing = float(m["delay_ps"]) if use_delay else m["depth"]
+            return (ppa_cost(m, baseline), m["area"], timing, m["depth"])
+
+        return rank_w(candidate) < rank_w(best)
+
     if use_delay:
         limit_ps = float(baseline["delay_ps"])
         cand_over = max(0.0, float(candidate["delay_ps"]) - limit_ps - 1e-6)

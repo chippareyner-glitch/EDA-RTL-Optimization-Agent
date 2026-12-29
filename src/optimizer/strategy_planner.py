@@ -137,6 +137,9 @@ def build_planning_prompt(top, stages, baseline, history, *, best=None, round_id
         "- native: compact (W+1)-bit borrow subtractor (smallest area, slower ripple borrow; omits $ne when no-neq!).",
         "- sklansky: fast parallel-prefix borrow subtractor (larger gate tree, cuts critical delay_ps/depth; never uses $ne).",
         "- keep: leave original Yosys compare/sub unfused.",
+        "Playbook guard: keep compare and subtract initial carry independent; preserve strict `>`, equality-no-subtract, "
+        "div-by-zero, and trial MSB. Do NOT try comparator `a`/`~b` polarity swapping from sign-magnitude adders on dividers "
+        "(negative transfer), and judge recipes strictly by THIS evaluator's measured delay_ps & area.",
         "Available post_recipe (choose one; avoid area-only recipes like deepsyn if delay_ps exceeds base_delay_ps!):",
         *recipe_lines,
         design_line,

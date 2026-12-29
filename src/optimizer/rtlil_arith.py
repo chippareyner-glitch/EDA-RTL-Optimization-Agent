@@ -538,15 +538,101 @@ def apply_sklansky_arithmetic(doc, top, fuse_cmp_sub=True, replace_adders=True, 
     return changed
 
 
-def partition_2state_subcircuit(doc, top, submod_name):
+def _exclusive_unreset_flag_cells(mod):
+    """Return cells in the exclusive D-cones of 1-bit unreset sequential FFs holding Q on reset.
+
+    Under IEEE 1364 4-state `sat -set-init-undef`, an unreset FF starts at `'x'`. Two-state ABC
+    or mockturtle optimization can collapse tautologies (e.g. `EN && !Rst && RW => FULL_next == 0`)
+    that return `0` instead of `'x'` before reset. Keeping only the FF's exclusive top cone
+    outside `core2s` preserves strict 4-state equivalence without duplicating shared arithmetic.
+    """
+    drv = {}
+    loads = {}
+    for cn, cell in mod["cells"].items():
+        dirs = cell.get("port_directions", {})
+        for port, bits in cell["connections"].items():
+            if dirs.get(port) == "output":
+                for b in bits:
+                    if isinstance(b, int):
+                        drv[b] = cn
+            else:
+                for b in bits:
+                    if isinstance(b, int):
+                        loads.setdefault(b, set()).add(cn)
+    for pn, pi in mod["ports"].items():
+        if pi["direction"] in ("output", "inout"):
+            for b in pi["bits"]:
+                if isinstance(b, int):
+                    loads.setdefault(b, set()).add(f"__port__:{pn}")
+
+    protected = set()
+    for cn, cell in mod["cells"].items():
+        if not SEQ_CELL_RE.fullmatch(cell["type"]):
+            continue
+        qb = cell["connections"].get("Q", [])
+        db = cell["connections"].get("D", [])
+        if len(qb) != 1 or len(db) != 1 or not isinstance(db[0], int):
+            continue
+        if "ARST" in cell["connections"] or "SRST" in cell["connections"]:
+            continue
+        q = qb[0]
+        d_cn = drv.get(db[0])
+        if not d_cn or mod["cells"][d_cn]["type"] != "$mux":
+            continue
+        dc = mod["cells"][d_cn]
+        a_b, b_b = dc["connections"].get("A", []), dc["connections"].get("B", [])
+        other = b_b if a_b == [q] else (a_b if b_b == [q] else None)
+        if not other or not isinstance(other[0], int):
+            continue
+        o_cn = drv.get(other[0])
+        if not o_cn or mod["cells"][o_cn]["type"] != "$mux":
+            continue
+        oc = mod["cells"][o_cn]
+        oa, ob = oc["connections"].get("A", []), oc["connections"].get("B", [])
+        if oa == ["0"] or oa == ["1"] or ob == ["0"] or ob == ["1"] or (oa != [q] and ob != [q]):
+            continue
+
+        # Grow exclusive cone backwards from D: include a cell only if all its outputs stay inside {cn} U cone.
+        cone = set()
+        stack = [d_cn]
+        while stack:
+            cur = stack.pop()
+            if cur in cone or cur not in mod["cells"]:
+                continue
+            cc = mod["cells"][cur]
+            if SEQ_CELL_RE.fullmatch(cc["type"]):
+                continue
+            dirs = cc.get("port_directions", {})
+            out_consumers = {
+                ldr
+                for p, bs in cc["connections"].items()
+                if dirs.get(p) == "output"
+                for b in bs
+                if isinstance(b, int)
+                for ldr in loads.get(b, ())
+            }
+            if not out_consumers or not out_consumers.issubset(cone | {cn}):
+                continue
+            cone.add(cur)
+            for p, bs in cc["connections"].items():
+                if dirs.get(p) != "output":
+                    for b in bs:
+                        if isinstance(b, int) and b in drv:
+                            stack.append(drv[b])
+        protected.update(cone)
+    return protected
+
+
+def partition_2state_subcircuit(doc, top, submod_name, *, protect_unreset_flags=False):
     """Extract pure 2-state combinational cells into submod_name for X-safe ABC optimization."""
     mod = doc["modules"][top]
     tainted = _tainted_bits(mod)
+    protected = _exclusive_unreset_flag_cells(mod) if protect_unreset_flags else set()
     core_cells = {}
     keep_cells = {}
     for cname, cell in mod["cells"].items():
         kind = cell["type"]
-        if kind == "$scopeinfo" or SEQ_CELL_RE.fullmatch(kind):
+        if cname in protected or kind == "$scopeinfo" or SEQ_CELL_RE.fullmatch(kind):
             keep_cells[cname] = cell
             continue
         has_xz_param = any(
@@ -1124,6 +1210,460 @@ XSAFE_RECIPES = {
 }
 
 
+def _minimize_1bit_under_valid(mod, cin_bit, valid_bit, pb, max_vars=8, allow_zero_dc=False):
+    """Minimize a 1-bit 2-state control cone `cin_bit` using `!valid_bit` as exact EXDC.
+
+    Safe in IEEE 1364 4-state logic whenever the consumer is masked by `valid_bit ? expr : 'x'`.
+    When `allow_zero_dc=True` (e.g. simplifying `valid_bit` itself with `valid_bit="1"`), runs
+    exact 2-state minimization over <= 8 support variables. Uses bit-parallel truth tables with
+    recursive Shannon mux factoring and exact Quine-McCluskey prime implicant covers.
+    """
+    if not isinstance(cin_bit, int) or (valid_bit != "1" and not isinstance(valid_bit, int)):
+        return None
+    drivers = {}
+    for cn, cell in mod["cells"].items():
+        dirs = cell.get("port_directions", {})
+        for port, bits in cell.get("connections", {}).items():
+            if dirs.get(port) == "output":
+                for b in bits:
+                    if isinstance(b, int):
+                        drivers[b] = (cn, cell)
+    supported_1 = {"$not", "$pos", "$buf", "$logic_not"}
+    supported_2 = {"$and", "$or", "$xor", "$xnor", "$logic_and", "$logic_or"}
+    supported_red = {"$reduce_or", "$reduce_bool", "$reduce_and", "$reduce_xor"}
+    supported_cmp = {"$eq", "$ne"}
+
+    var_bits = []
+    var_idx = {}
+
+    def _trace(bit, seen_set, max_collect=None):
+        if bit in ("0", "1"):
+            return True
+        if bit in ("x", "z") or not isinstance(bit, int):
+            return False
+        info = drivers.get(bit)
+        if info is None:
+            if bit not in var_idx:
+                if len(var_bits) >= max_vars:
+                    return False
+                var_idx[bit] = len(var_bits)
+                var_bits.append(bit)
+            return True
+        cn, cell = info
+        if cn in seen_set:
+            return False
+        kind = cell["type"]
+        conns = cell["connections"]
+        if kind in supported_1 and len(conns.get("Y", [])) == 1:
+            next_seen = seen_set | {cn}
+            if max_collect is not None:
+                max_collect.add(cn)
+            return _trace(conns["A"][0], next_seen, max_collect) if kind != "$logic_not" else all(
+                _trace(b, next_seen, max_collect) for b in conns.get("A", [])
+            )
+        if kind in supported_2 and len(conns.get("Y", [])) == 1:
+            next_seen = seen_set | {cn}
+            if max_collect is not None:
+                max_collect.add(cn)
+            if kind in ("$logic_and", "$logic_or"):
+                return all(_trace(b, next_seen, max_collect) for b in conns.get("A", []) + conns.get("B", []))
+            return _trace(conns["A"][0], next_seen, max_collect) and _trace(conns["B"][0], next_seen, max_collect)
+        if kind in supported_red and len(conns.get("Y", [])) == 1:
+            next_seen = seen_set | {cn}
+            if max_collect is not None:
+                max_collect.add(cn)
+            return all(_trace(b, next_seen, max_collect) for b in conns.get("A", []))
+        if kind in supported_cmp and len(conns.get("Y", [])) == 1:
+            next_seen = seen_set | {cn}
+            if max_collect is not None:
+                max_collect.add(cn)
+            return all(_trace(b, next_seen, max_collect) for b in conns.get("A", []) + conns.get("B", []))
+        if kind in ("$mux", "$pmux") and len(conns.get("Y", [])) == 1:
+            next_seen = seen_set | {cn}
+            if max_collect is not None:
+                max_collect.add(cn)
+            return all(
+                _trace(b, next_seen, max_collect)
+                for port in ("A", "B", "S")
+                for b in conns.get(port, [])
+            )
+        if bit not in var_idx:
+            if len(var_bits) >= max_vars:
+                return False
+            var_idx[bit] = len(var_bits)
+            var_bits.append(bit)
+        return True
+
+    orig_cin_cells = set()
+    if not _trace(cin_bit, frozenset(), orig_cin_cells):
+        return None
+    if not _trace(valid_bit, frozenset(), None):
+        return None
+    n = len(var_bits)
+    if n == 0 or n > max_vars:
+        return None
+    rows = 1 << n
+    full = (1 << rows) - 1
+    var_masks = []
+    for i in range(n):
+        m = 0
+        bit_mask = 1 << i
+        for r in range(rows):
+            if r & bit_mask:
+                m |= 1 << r
+        var_masks.append(m)
+
+    memo = {}
+
+    def _eval(bit):
+        if bit == "0":
+            return 0
+        if bit == "1":
+            return full
+        if bit in var_idx:
+            return var_masks[var_idx[bit]]
+        if bit in memo:
+            return memo[bit]
+        _, cell = drivers[bit]
+        kind = cell["type"]
+        conns = cell["connections"]
+        if kind in ("$pos", "$buf"):
+            val = _eval(conns["A"][0])
+        elif kind == "$not":
+            val = full ^ _eval(conns["A"][0])
+        elif kind == "$logic_not":
+            acc = 0
+            for b in conns["A"]:
+                acc |= _eval(b)
+            val = full ^ acc
+        elif kind == "$and":
+            val = _eval(conns["A"][0]) & _eval(conns["B"][0])
+        elif kind == "$or":
+            val = _eval(conns["A"][0]) | _eval(conns["B"][0])
+        elif kind == "$xor":
+            val = _eval(conns["A"][0]) ^ _eval(conns["B"][0])
+        elif kind == "$xnor":
+            val = full ^ (_eval(conns["A"][0]) ^ _eval(conns["B"][0]))
+        elif kind == "$logic_and":
+            aa = 0
+            for b in conns["A"]:
+                aa |= _eval(b)
+            bb = 0
+            for b in conns["B"]:
+                bb |= _eval(b)
+            val = aa & bb
+        elif kind == "$logic_or":
+            val = 0
+            for b in conns["A"] + conns["B"]:
+                val |= _eval(b)
+        elif kind in ("$reduce_or", "$reduce_bool"):
+            val = 0
+            for b in conns["A"]:
+                val |= _eval(b)
+        elif kind == "$reduce_and":
+            val = full
+            for b in conns["A"]:
+                val &= _eval(b)
+        elif kind == "$reduce_xor":
+            val = 0
+            for b in conns["A"]:
+                val ^= _eval(b)
+        elif kind in ("$eq", "$ne"):
+            aa, bb = conns["A"], conns["B"]
+            mw = max(len(aa), len(bb))
+            pa = (list(aa) + ["0"] * mw)[:mw]
+            pb_l = (list(bb) + ["0"] * mw)[:mw]
+            diff = 0
+            for x, y in zip(pa, pb_l):
+                diff |= _eval(x) ^ _eval(y)
+            val = diff if kind == "$ne" else (full ^ diff)
+        elif kind == "$mux":
+            s = _eval(conns["S"][0])
+            val = (s & _eval(conns["B"][0])) | ((full ^ s) & _eval(conns["A"][0]))
+        elif kind == "$pmux":
+            any_s = 0
+            val = 0
+            for sb, bb in zip(conns["S"], conns["B"]):
+                sm = _eval(sb)
+                any_s |= sm
+                val |= sm & _eval(bb)
+            val |= (full ^ any_s) & _eval(conns["A"][0])
+        else:
+            raise ValueError(f"Unsupported cell {kind}")
+        memo[bit] = val
+        return val
+
+    cin_mask = _eval(cin_bit)
+    valid_mask = _eval(valid_bit)
+    dc_global = full & ~valid_mask
+    if dc_global == 0 and not allow_zero_dc:
+        return None
+
+    def _qm_cover(on_m, off_m, active):
+        if on_m == 0:
+            return ("const", "0"), 0
+        if off_m == 0:
+            return ("const", "1"), 0
+        if not active or len(active) > 5:
+            return None
+        k = len(active)
+        n_sub = 1 << k
+        sub_on = set()
+        sub_dc = set()
+        for sm in range(n_sub):
+            rmask = full
+            for j, vi in enumerate(active):
+                rmask &= var_masks[vi] if (sm >> j) & 1 else (full ^ var_masks[vi])
+            has_on = bool(rmask & on_m)
+            has_off = bool(rmask & off_m)
+            if has_on and has_off:
+                return None
+            if has_on:
+                sub_on.add(sm)
+            elif not has_off:
+                sub_dc.add(sm)
+        cur = {(m, 0) for m in (sub_on | sub_dc)}
+        primes = set()
+        while cur:
+            nxt = set()
+            used = set()
+            by_pop = {}
+            for val, dmask in cur:
+                by_pop.setdefault((val.bit_count(), dmask), []).append(val)
+            for (pc, dmask), vals in by_pop.items():
+                other = by_pop.get((pc + 1, dmask), [])
+                for v1 in vals:
+                    for v2 in other:
+                        diff = v1 ^ v2
+                        if diff and (diff & (diff - 1)) == 0:
+                            nxt.add((v1 & ~diff, dmask | diff))
+                            used.add((v1, dmask))
+                            used.add((v2, dmask))
+            primes.update(cur - used)
+            cur = nxt
+
+        def _covers(im, m):
+            val, dmask = im
+            return ((m ^ val) & ~dmask) == 0
+
+        uncovered = set(sub_on)
+        chosen = []
+        im_cov = {im: {m for m in sub_on if _covers(im, m)} for im in primes}
+        while uncovered:
+            best = max(primes, key=lambda im: (len(im_cov[im] & uncovered), im[1].bit_count()))
+            chosen.append(best)
+            uncovered -= im_cov[best]
+        term_asts = []
+        cost = 0
+        for val, dmask in chosen:
+            lits = []
+            for j, vi in enumerate(active):
+                if (dmask >> j) & 1:
+                    continue
+                if (val >> j) & 1:
+                    lits.append(("var", vi))
+                else:
+                    lits.append(("not", ("var", vi)))
+                    cost += 1
+            if not lits:
+                return ("const", "1"), 0
+            node = lits[0]
+            for nxt_l in lits[1:]:
+                node = ("and", node, nxt_l)
+                cost += 1
+            term_asts.append(node)
+        root = term_asts[0]
+        for ta in term_asts[1:]:
+            root = ("or", root, ta)
+            cost += 1
+        return root, cost
+
+    def _synth(domain, active, depth):
+        on = domain & cin_mask
+        off = domain & valid_mask & ~cin_mask
+        if on == 0:
+            return ("const", "0"), 0
+        if off == 0:
+            return ("const", "1"), 0
+        best_ast, best_cost = None, 10**9
+
+        def _ast_depth(node):
+            kind = node[0]
+            if kind in ("const", "var"):
+                return 0
+            if kind == "not":
+                return 1 + _ast_depth(node[1])
+            if kind == "mux":
+                return 1 + max(_ast_depth(node[1]), _ast_depth(node[2]), _ast_depth(node[3]))
+            return 1 + max(_ast_depth(node[1]), _ast_depth(node[2]))
+
+        def _try(ast, cost):
+            nonlocal best_ast, best_cost
+            key = (cost, _ast_depth(ast))
+            if best_ast is None or key < best_cost:
+                best_ast, best_cost = ast, key
+
+        best_cost = (10**9, 10**9)
+
+        for vi in active:
+            vm = var_masks[vi]
+            nvm = full ^ vm
+            if not (on & nvm) and not (off & vm):
+                return ("var", vi), 0
+            if not (on & vm) and not (off & nvm):
+                _try(("not", ("var", vi)), 1)
+        if best_cost[0] <= 1:
+            return best_ast, best_cost[0]
+
+        if len(active) <= 5:
+            for i in range(len(active)):
+                vi = active[i]
+                mi = var_masks[vi]
+                for j in range(i + 1, len(active)):
+                    vj = active[j]
+                    mj = var_masks[vj]
+                    xr = mi ^ mj
+                    if not (on & (full ^ xr)) and not (off & xr):
+                        _try(("xor", ("var", vi), ("var", vj)), 1)
+                    if not (on & xr) and not (off & (full ^ xr)):
+                        _try(("xnor", ("var", vi), ("var", vj)), 1)
+                    an = mi & mj
+                    if not (on & (full ^ an)) and not (off & an):
+                        _try(("and", ("var", vi), ("var", vj)), 1)
+                    orr = mi | mj
+                    if not (on & (full ^ orr)) and not (off & orr):
+                        _try(("or", ("var", vi), ("var", vj)), 1)
+
+        if len(active) <= 4:
+            qm = _qm_cover(on, off, active)
+            if qm is not None:
+                _try(*qm)
+
+        if depth > 0:
+            # General 2-literal bi-decomposition: factor out `g & f'` where `g` is (a|b), (a^b), or (a~^b).
+            if len(active) <= 5:
+                for i in range(len(active)):
+                    mi = var_masks[active[i]]
+                    for j in range(i + 1, len(active)):
+                        mj = var_masks[active[j]]
+                        for op_k, gm in (("or", mi | mj), ("xor", mi ^ mj), ("xnor", full ^ (mi ^ mj))):
+                            if not (on & (full ^ gm)) and (off & (full ^ gm)):
+                                sub = _synth(domain & gm, active, depth - 1)
+                                if sub[0] is not None:
+                                    _try(("and", (op_k, ("var", active[i]), ("var", active[j])), sub[0]), sub[1] + 2)
+
+            def _split_score(vi):
+                vm = var_masks[vi]
+                d1 = domain & vm
+                d0 = domain & (full ^ vm)
+                if not (d1 & on) and not (d1 & off):
+                    return (0, 0)
+                if not (d0 & on) and not (d0 & off):
+                    return (0, 0)
+                dc1 = (d1 & dc_global).bit_count()
+                dc0 = (d0 & dc_global).bit_count()
+                return (abs(dc1 - dc0), (d1 & valid_mask).bit_count())
+
+            # Textbook EXDC care-set peeling: when one cofactor collapses `!valid` don't-cares
+            # much more sharply than the other, peel that selector first before factoring leaves.
+            ranked = sorted(active, key=_split_score, reverse=True)
+            top_vi = ranked[0] if ranked else None
+            if depth == 3 and top_vi is not None and _split_score(top_vi)[0] > 0:
+                vm = var_masks[top_vi]
+                rest = [x for x in active if x != top_vi]
+                t_ast, t_cost = _synth(domain & vm, rest, depth - 1)
+                e_ast, e_cost = _synth(domain & (full ^ vm), rest, depth - 1)
+                if t_ast is not None and e_ast is not None:
+                    if t_ast == e_ast:
+                        return t_ast, t_cost
+                    return ("mux", ("var", top_vi), t_ast, e_ast), t_cost + e_cost + 1
+
+            for vi in active:
+                vm = var_masks[vi]
+                nvm = full ^ vm
+                rest = [x for x in active if x != vi]
+                if not (on & nvm):
+                    sub = _synth(domain & vm, rest, depth - 1)
+                    if sub[0] is not None:
+                        _try(("and", ("var", vi), sub[0]), sub[1] + 1)
+                if not (on & vm):
+                    sub = _synth(domain & nvm, rest, depth - 1)
+                    if sub[0] is not None:
+                        _try(("and", ("not", ("var", vi)), sub[0]), sub[1] + 2)
+                if not (off & vm):
+                    sub = _synth(domain & nvm, rest, depth - 1)
+                    if sub[0] is not None:
+                        _try(("or", ("var", vi), sub[0]), sub[1] + 1)
+                if not (off & nvm):
+                    sub = _synth(domain & vm, rest, depth - 1)
+                    if sub[0] is not None:
+                        _try(("or", ("not", ("var", vi)), sub[0]), sub[1] + 2)
+
+            for vi in ranked[:6]:
+                vm = var_masks[vi]
+                rest = [x for x in active if x != vi]
+                t_ast, t_cost = _synth(domain & vm, rest, depth - 1)
+                e_ast, e_cost = _synth(domain & (full ^ vm), rest, depth - 1)
+                if t_ast is not None and e_ast is not None:
+                    if t_ast == e_ast:
+                        _try(t_ast, t_cost)
+                    else:
+                        _try(("mux", ("var", vi), t_ast, e_ast), t_cost + e_cost + 1)
+        return (best_ast, best_cost[0]) if best_ast is not None else (None, 10**9)
+
+    def _cell_gate_cost(cn):
+        cc = mod["cells"].get(cn)
+        if not cc:
+            return 1
+        kind = cc["type"]
+        conns = cc["connections"]
+        if kind == "$pmux":
+            return max(1, 2 * len(conns.get("S", [])))
+        if kind in ("$eq", "$ne"):
+            w_cmp = max(len(conns.get("A", [])), len(conns.get("B", [])))
+            return max(1, 2 * w_cmp - 1)
+        if kind in ("$reduce_or", "$reduce_bool", "$reduce_and", "$reduce_xor"):
+            return max(1, len(conns.get("A", [])) - 1)
+        return 1
+
+    orig_cost = sum(_cell_gate_cost(cn) for cn in orig_cin_cells)
+    ast, new_cost = _synth(full, list(range(n)), 3)
+    if ast is None or new_cost >= max(orig_cost, 1):
+        return None
+
+    def _emit(node):
+        kind = node[0]
+        if kind == "const":
+            return node[1]
+        if kind == "var":
+            return var_bits[node[1]]
+        if kind == "not":
+            return pb.NOT(_emit(node[1]))
+        if kind == "and":
+            return pb.AND(_emit(node[1]), _emit(node[2]))
+        if kind == "or":
+            return pb.OR(_emit(node[1]), _emit(node[2]))
+        if kind == "xor":
+            return pb.XOR(_emit(node[1]), _emit(node[2]))
+        if kind == "xnor":
+            return pb.NOT(pb.XOR(_emit(node[1]), _emit(node[2])))
+        if kind == "mux":
+            sb, tb, eb = _emit(node[1]), _emit(node[2]), _emit(node[3])
+            out = pb.new_bit()
+            mod["cells"][f"$exdc_mux_{next(pb.ids)}"] = {
+                "hide_name": 1,
+                "type": "$mux",
+                "parameters": {"WIDTH": 1},
+                "attributes": {},
+                "port_directions": {"A": "input", "B": "input", "S": "input", "Y": "output"},
+                "connections": {"A": [eb], "B": [tb], "S": [sb], "Y": [out]},
+            }
+            return out
+        raise ValueError(f"Unknown AST node: {kind}")
+
+    return _emit(ast)
+
+
 def apply_speculative_late_inc(doc, top):
     """Rewrite unsigned `A + cin` (1-bit non-const carry-in) into `cin ? (A + 1) : A`.
 
@@ -1237,6 +1777,13 @@ def apply_speculative_late_inc(doc, top):
         if match is None:
             continue
         data_bits, cin_2s, valid_bit = match
+        if valid_bit is not None:
+            simp_cin = _minimize_1bit_under_valid(mod, cin_2s, valid_bit, pb)
+            if simp_cin is not None:
+                cin_2s = simp_cin
+            simp_valid = _minimize_1bit_under_valid(mod, valid_bit, "1", pb, allow_zero_dc=True)
+            if simp_valid is not None:
+                valid_bit = simp_valid
         inc_bits = [pb.new_bit() for _ in range(w)]
         one_bits = ["1"] + ["0"] * (w - 1)
         mod["cells"][f"$specinc_add_{next(pb.ids)}"] = {
@@ -1381,6 +1928,13 @@ def apply_late_cin_prefix_inc(doc, top, group_size=3):
         if match is None:
             continue
         data_bits, cin_2s, valid_bit = match
+        if valid_bit is not None:
+            simp_cin = _minimize_1bit_under_valid(mod, cin_2s, valid_bit, pb)
+            if simp_cin is not None:
+                cin_2s = simp_cin
+            simp_valid = _minimize_1bit_under_valid(mod, valid_bit, "1", pb, allow_zero_dc=True)
+            if simp_valid is not None:
+                valid_bit = simp_valid
         n_grp = (w + k - 1) // k
         grp_and = [_and_all(data_bits[g * k : min(w, (g + 1) * k)]) for g in range(n_grp)]
         grp_pref = [grp_and[0]]
@@ -1497,10 +2051,32 @@ def generate_rtlil_candidate(source_for_elab, original_source, top, mode, work_d
     top = check_top(top)
     work = Path(work_dir)
     work.mkdir(parents=True, exist_ok=True)
+    # Earlier local rewrites may have reshaped the cone; recognize against the original graph.
+    magnitude_mode = mode in ("share-carry-borrow", "share-borrow-compare")
+    if mode == "shared-shift-decode" or magnitude_mode:
+        source_for_elab = original_source
     (work / "input.v").write_text(source_for_elab, encoding="utf-8")
     internal = f"{top}__mapped"
 
     abc_deepsyn_rc = ABC_DEEPSYN_RC
+
+    if mode == "shared-shift-decode":
+        from src.optimizer.shift_decode import shared_shift_decode, shift_ports
+
+        ports = shift_ports(original_source, top)
+        doc = _elaborate(original_source, top, _KEEP_UNDEFINED, work, elaboration_cache)
+        return shared_shift_decode(doc["modules"][top], *ports)
+
+    if magnitude_mode:
+        from src.optimizer.carry_borrow import candidate, ports_for_arithmetic
+
+        spec = ports_for_arithmetic(original_source, top)
+        if _EXPLICIT_XZ_RE.search(uncomment(original_source)):
+            raise ValueError("Explicit unknowns in arithmetic input")
+        doc = _elaborate(original_source, top, _KEEP_UNDEFINED, work, elaboration_cache)
+        return candidate(
+            doc["modules"][top], spec, original_source, top, parallel=mode == "share-borrow-compare"
+        )
 
     if mode == "native-multiplier":
         doc = _elaborate(source_for_elab, top, _KEEP_UNDEFINED, work, elaboration_cache)
@@ -1513,6 +2089,21 @@ def generate_rtlil_candidate(source_for_elab, original_source, top, mode, work_d
         doc = _elaborate(source_for_elab, top, _KEEP_UNDEFINED, work, elaboration_cache)
         if not apply_mux_resource_sharing(doc, top):
             raise ValueError("No matching mux/pmux multiplier structures for mux-mul-share")
+        (work / "opt.json").write_text(json.dumps(doc), encoding="utf-8")
+        run_yosys(
+            f"read_json opt.json\n{_KEEP_UNDEFINED}\nopt_clean\nrename {top} {internal}\nwrite_verilog -noattr mapped.v",
+            work, name="emit",
+        )
+        netlist = (work / "mapped.v").read_text(encoding="utf-8")
+        return _wrap_parameterized_netlist(original_source, top, internal, netlist)
+
+    if mode == "mcm-share":
+        from src.optimizer.mcm_opt import apply_mcm_sharing
+
+        elab_opts = _KEEP_UNDEFINED if _EXPLICIT_XZ_RE.search(uncomment(source_for_elab)) else "opt -full"
+        doc = _elaborate(source_for_elab, top, elab_opts, work, elaboration_cache)
+        if not apply_mcm_sharing(doc, top):
+            raise ValueError("No matching shared constant-multiply structures for mcm-share")
         (work / "opt.json").write_text(json.dumps(doc), encoding="utf-8")
         run_yosys(
             f"read_json opt.json\n{_KEEP_UNDEFINED}\nopt_clean\nrename {top} {internal}\nwrite_verilog -noattr mapped.v",
@@ -1661,7 +2252,7 @@ def generate_rtlil_candidate(source_for_elab, original_source, top, mode, work_d
         )
     else:
         submod = f"{top}__core2s"
-        if not partition_2state_subcircuit(doc, top, submod):
+        if not partition_2state_subcircuit(doc, top, submod, protect_unreset_flags=has_seq):
             raise ValueError(f"No 2-state combinational core to optimize for {mode}")
         (work / "part.json").write_text(json.dumps(doc), encoding="utf-8")
         run_yosys(

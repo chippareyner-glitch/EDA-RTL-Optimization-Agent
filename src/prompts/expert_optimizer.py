@@ -18,16 +18,25 @@ def _detect_pattern_skills(clean_rtl, is_seq):
             "CRITICAL 4-STATE RULE: Preserve exact `x` (`1'bx`/`'hx`) outputs on default/unused branches "
             "so formal 4-state equivalence (`===`) holds bit-for-bit."
         )
+    if re.search(r"\b(?:reg|logic)\s*\[[^]]+\]\s*\w+\s*\[\s*0\s*:\s*\d+\s*\]", clean_rtl):
+        hints.append(
+            "On shallow pointer-based stacks/buffers, consider occupancy flags directly gating read/write slots; "
+            "check reset-when-disabled, flag hold on reset, pop-hold, and invalid-read X before dropping slot clears."
+        )
     if is_seq:
         hints.append(
-            "Preserve reset polarity (sync vs async), clock edge, valid/ready handshakes, and exact cycle latency. "
-            "Eliminate unread register bits, redundant counter wrap branches on 2^k counters, and duplicate state flags."
+            "Preserve reset polarity (sync vs async), clock edge, valid/ready handshakes, idle guards, and exact cycle latency. "
+            "Eliminate unread/duplicate register bits, redundant counter wrap branches on 2^k counters, and split shift/hold/writeback enables; "
+            "for multi-chunk pipelined adders, pipeline partial sums + aligned propagate flags."
         )
     else:
         hints.append(
             "Flatten priority mux chains, share mux-arm arithmetic `(sel ? a : c) op (sel ? b : d)`, "
-            "and use parallel-prefix / tree reductions on wide carry or AND/OR chains."
+            "separate bit-0 rounding tie decisions from upper carry-in, and use parallel-prefix / tree reductions on wide carry or AND/OR chains."
         )
+    hints.append(
+        "Before editing, confirm which signals control each output and preserve boundary cases (ties, zero, overflow, div-by-zero, reset)."
+    )
     return " ".join(hints)
 
 

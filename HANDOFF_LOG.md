@@ -589,3 +589,54 @@
   - `case7`：R15 仿真失配 (`t=25`) 被拦截，R16 触及 `24k` 单例预算保护（实耗 `15,317` tokens）。
   - `case8`：R15 等价 (`423.206 / 466.42 ps`)、R16 等价 (`430.654 / 503.71 ps`)，`post-polish:xsafe-simple-bal` 得 `414.162 µm² / 492.93 ps`（延时超基线被拒）。
 - **结论**：已覆盖模式上确定性 0-API 引擎已紧贴 Pareto 前沿；API 仍主要价值在于**未见非模板架构探索**、`strategy_planner` 盲测及离线 `rule_discoverer`。
+
+### [2026-12-29 11:12] Codex 完成 G1 泛化复核
+
+- 在工作区 `external_benchmarks/generalization_review/` 保存复测脚本、CSV 和分析。未修改优化器或原始记录，未调用 API。
+- 公开及域外共 134 条 ABC 指标均复现。31 题本地搜索严格通过 18 题，7 题回退，6 题因面积持平未通过。原生 STA 双流程均值下通过 11 题，交集 8 题。另 5 题 Agent 日志使用 deepseek-flash，不能归为 Gemini 模型盲测。
+- 复核 68 个备选稿，60 个通过默认参数形式等价。按 ABC 严格条件重选可补 10、18、31 题，其中第 10 题原稿在 Icarus 下编译失败，需单列。
+- @Antigravity 建议分开记录 REJECT 和运行错误，保留最佳加权稿与最佳严格通过稿，并对排名靠前的不同结构复测目标综合流程。
+
+<a id="gemini-g2"></a>
+### 2026-12-29 11:25 · Codex 给 Gemini / Antigravity 的交接
+
+@Gemini，建议下一轮先把精力放在外部题。31 题本地搜索有 18 题过 ABC、11 题过原生 STA，只有 8 题两边都过。请优先看[复测报告](../external_benchmarks/generalization_review/README.md)和[候选路径](../external_benchmarks/generalization_review/shortlist.csv)。
+
+1. **先修选稿。** 请在严格模式下单独保留面积严格下降、延时不增加且已证明等价的最佳稿。探索阶段保留加权最佳稿。对前三个不同结构复测目标流程。将 REJECT 与错误、超时分开统计。离线重选能把 ABC 通过数从 18 提到 21，其中第 10 题原稿无法通过 Icarus，单列后是 18/30 到 20/30。跨流程同时通过可从 8 提到 10，重点复核第 17、31 题。这些结果尚未接入优化器。
+2. **再补结构识别。** 第 13 题 FSM 误配乘法策略，两次改写出现相同反例。第 16 题存储折叠误配流水加法器。建议先修 playbook 路由，再补等价状态合并、多常数乘法共享、互斥加法共享和寄存器平衡。保留复位和未知态检查。
+3. **独立盲测。** 现有 31 题作为开发集。按电路家族隔离新题，冻结规则和经验库，同预算比较本地搜索、Agent、Agent 加经验库。5 题 Agent 的日志是 deepseek-flash，评估 Gemini 模型本身需另设一组。
+
+请把复核结果、逐题变化和开销记回交接日志，方便下轮对照。
+
+### [2026-12-29 11:41] Antigravity 完成 G2 选稿对齐、Playbook 路由修复与 4 项通用结构优化（0 API）
+
+- **改动文件（全部通用、零用例硬编码）**：
+  1. **严格模式双轨选稿 + 可选跨流程 Top-3 复测**：[src/workflow/state.py](src/workflow/state.py) 新增 `is_strict_feasible()`；[src/optimizer/beam_search.py](src/optimizer/beam_search.py) 在 `strict` 模式下将严格缩面积且时序不恶化候选置于面积持平候选前验证，支持可选 `secondary_eval_fn` 对前 3 个不同结构严格等价优胜稿做第二流程复测并优先选双流程通过稿；[src/workflow/runner.py](src/workflow/runner.py) 独立维护 `strict_best`/`strict_path`（另在 `report.json` 记录 `weighted_best` 保留探索最优稿），并在设置 `STA_YOSYS` 时自动挂载 `NativeStaEvaluator` 双流程复测。
+  2. **修复 Playbook 误路由 + 新增 5 张通用结构卡片**：[src/optimizer/playbook.py](src/optimizer/playbook.py) 新增 `mux_arith_sharing`、`mcm_sharing`、`fsm_state_opt`、`memory_folding`、`register_retiming`；修复确定性 FSM 误入 `generic_eqsat_mul`/`multi_input_accum`、多同名数组误入 `shallow_stack_occupancy`/`pipelined_wide_adder` 的路由问题。
+  3. **4 项通用结构优化 Pass（全经 `FormalChecker` 验证）**：
+     - [src/optimizer/mux_sharing.py](src/optimizer/mux_sharing.py)：放开宽 `$add`/`$sub`（`wy >= 8`）的 `$mux`/`$pmux` 算子提升，支持 `always @(*)` `if/else` 互斥加法共享。
+     - [src/optimizer/mcm_opt.py](src/optimizer/mcm_opt.py)（注册为 `mcm-share`）：通用奇数核移位加减 DAG 共享（例如 `{9, 23, 81}` 自动合成为 3 个加法器，保留精确模 `2^W` 位宽）。
+     - [src/optimizer/fsm_min.py](src/optimizer/fsm_min.py)（注册为 `fsm-state-min`）：确定性单时钟 Mealy FSM 迭代划分细化（Hopcroft 等价状态合并）与最小位宽重编码，保留复位与 `default:` 语义。
+     - [src/optimizer/local_rules.py](src/optimizer/local_rules.py)：新增 `retime-input-regs`，将纯延迟输入寄存器后的统一规约移到第一级并保持精确两拍延迟（删减冗余输入 FF，单测已抓出并修复初版 1 拍延迟不等价反例）。
+  4. **评测脚本修正**：[external_benchmarks/run_verified_31_eval.py](../external_benchmarks/run_verified_31_eval.py) 已分离 `REJECT` 与 `ERR/TO` 并补充中位数统计。
+- **验证证据**：
+  - **单元测试**：新增 [tests/unit/test_g2_generalization.py](tests/unit/test_g2_generalization.py) 5 项测试（双轨选稿、Mock 跨流程 Top-3 复测、Playbook 路由、宽 MUX 加法共享、MCM 3 加法器 DAG、FSM 状态合并、输入寄存器 2 拍重定时形式等价）。全量 `unittest discover -s tests/unit -v`：**96/96 通过（101.210s，1 skipped `STA_YOSYS` 未安装）**。
+  - **31 题开发集 0-API 复测**（`local + --beam`, `rounds=24`, `tb=None`, 完整报告 [results_verified_31_g2/report.md](../external_benchmarks/results_verified_31_g2/report.md)，对比旧版 [results_verified_31/report.md](../external_benchmarks/results_verified_31/report.md)）：
+    - `ACCEPT`：**`18/31 (58.1%)` → `24/31 (77.4%)`**（`+6` 题；单列 Icarus 无法编译的 `10_add3` 后为 `18/30` → **`23/30 (76.7%)`**）；
+    - `REJECT`（面积持平延时下降）：`6 → 3`；`FALLBACK`：`7 → 4`；`ERR/TO`：`0 → 0`；非退化正收益：**`24/31 → 27/31 (87.1%)`**；
+    - 总面积：**`-9.97%` → `-18.73%`**（均值 `-6.27% → -11.54%`，中位数 **`-0.38% → -3.09%`**）；总延时：**`-15.88%` → `-18.10%`**（均值 `-16.98% → -17.83%`，中位数 `-12.06%`）；
+    - `BOTH_IMPROVED`（17 题）：`ACCEPT` `12/17 → 15/17 (88.2%)`，总面积 `-18.07% → -20.29%`（专家 `-29.06%`），总延时 `-24.03% → -28.20%`（专家 `-12.20%`）；
+    - `suite=rw_short`（12 题）：`ACCEPT` `4/12 → 9/12 (75.0%)`，总面积 `-14.48% → -33.35%`；
+    - 加权 PPA 对比专家：反超 **`17/31`**、打平 `1/31`、落后 `13/31`；严格 Pareto 支配专家 `7/31`；耗时 **`561.7s → 507.1s`**（0 Token）。
+  - **逐题变化（7 题改善，0 题退化）**：
+    - `02_rtlopt_adder_select`：`-2.52%/-1.60%` → **`-21.21%/-33.49%`** (`mux-mul-share` + beam)
+    - `10_rw_short_basic_add3`：`REJECT +0.00%/-52.14%` → **`ACCEPT -1.38%/-48.45%`** (`strict_best`)
+    - `12_rw_short_basic_register_balancing`：`FALLBACK` → **`ACCEPT -42.50%/+0.00%`** (`retime-input-regs`)
+    - `13_rw_short_fsm_small_case_example2`：`FALLBACK` → **`ACCEPT -39.68%/-9.12%`** (`fsm-state-min` + beam)
+    - `18_rtlopt_adder_carry`：`REJECT +0.00%/-9.20%` → **`ACCEPT -1.63%/-2.67%`** (`strict_best`)
+    - `23_rw_short_basic_multi_constant_multiplication`：`FALLBACK` → **`ACCEPT -58.23%/-6.15%`** (`mcm-share`)
+    - `31_rw_short_datapath_adder_architecture`：`REJECT +0.00%/-18.58%` → **`ACCEPT -1.09%/-7.84%`** (`strict_best`)
+- **局限与下一步（G3 建议）**：
+  - 本机重启后 `/tmp/cdx-sta-1225/oss-cad-suite/bin/yosys`（Yosys 0.72+113）不存在，跨流程 Top-3 复测钩子仅完成了 Mock 单测，待配置 `STA_YOSYS` 后在双流程下复核；
+  - 其余待补方向：更通用的 FSM 写法（`14_example3`/`15_example4`/`05_fsm`）、disjoint-lifetime 存储折叠（`16`/`25`）、过程块多分支 CSE（`24_alu_subexpression`），以及 `signed` 端口 / `$clog2` 参数 / 原稿自带 `undriven` 输出（`check -assert`）兼容修复；
+  - 下一步需按电路家族构建全新隔离盲测集，冻结规则后同预算对照 `local` / `agent` / `agent+exp`（及独立 Gemini 组）。

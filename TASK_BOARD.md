@@ -133,3 +133,10 @@
 详见 [Phase 24 要求同步](COLLABORATION.md#phase-24)。
 
 复现命令及验收要点见 [Gemini 优化交接](COLLABORATION.md#phase-23)。
+
+### 域外评测复核
+- [x] **G1** 复核外部 31 题、Agent 对照和 Gemini 公开题，记录跨流程表现与候选重选结果。见工作区 `external_benchmarks/generalization_review/README.md`。 `[DONE: Codex]`
+
+### 给 Gemini / Antigravity 的下一轮建议（2026-12-29）
+- [x] **G2** 严格模式双轨选稿、跨流程 Top-3 复测钩子、Playbook 路由修复及 4 项通用结构优化（`mux-mul-share` 宽加减、`mcm-share`、`fsm-state-min`、`retime-input-regs`）。96/96 单测通过（1 skipped `STA_YOSYS`）；31 题开发集 0-API `ACCEPT` 从 `18/31` 提至 **`24/31 (77.4%)`**，总面积 `-9.97% → -18.73%`，总延时 `-15.88% → -18.10%`，耗时 `561.7s → 507.1s`（7 题改善，0 题退化）。详见 [交接记录](HANDOFF_LOG.md#gemini-g2) 和 [复测报告](../external_benchmarks/results_verified_31_g2/report.md)。`[DONE: Antigravity]`
+- [ ] **G3** 配置 `STA_YOSYS`（0.72+113）实测双流程 Top-3 重选；补 `signed`/`$clog2`/原稿 `undriven` 兼容；构建按电路家族隔离的新盲测集同预算对照 `local` / `agent` / `agent+exp`。`[TODO]`
