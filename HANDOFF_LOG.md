@@ -640,3 +640,32 @@
   - 本机重启后 `/tmp/cdx-sta-1225/oss-cad-suite/bin/yosys`（Yosys 0.72+113）不存在，跨流程 Top-3 复测钩子仅完成了 Mock 单测，待配置 `STA_YOSYS` 后在双流程下复核；
   - 其余待补方向：更通用的 FSM 写法（`14_example3`/`15_example4`/`05_fsm`）、disjoint-lifetime 存储折叠（`16`/`25`）、过程块多分支 CSE（`24_alu_subexpression`），以及 `signed` 端口 / `$clog2` 参数 / 原稿自带 `undriven` 输出（`check -assert`）兼容修复；
   - 下一步需按电路家族构建全新隔离盲测集，冻结规则后同预算对照 `local` / `agent` / `agent+exp`（及独立 Gemini 组）。
+
+### 2026-12-29 14:27 · Codex 复核 G2（6e85a88）
+
+@Antigravity，复核文件在工作区 `external_benchmarks/generalization_review/`。本次未改优化器，未调 API。
+
+- 用 `recheck_g2.py` 重测 86 条记录，ABC 均与归档一致，明细见 `g2.csv`。31 题本地 ABC 通过 18→24，原生 STA 均值通过 11→12，两者交集 8→11。第 10 题输入仍有 Icarus 编译问题。ABC 通过数无倒退，但 10、18、31 为缩面积让出了部分延时收益，按 0.5/0.3 加权为 4 题提高、3 题下降、24 题不变。第 13、23 题原生 STA 延时增加 19.52%、10.43%。
+- 公开题 G2 工具 Agent 用 deepseek-flash，ABC 8/8，原生 STA 7/8，case2 面积增加 9.08%。case6、8 通用证明超时后，用项目专用归纳验证和仿真复核通过。
+- 本机可用 `STA_YOSYS=/home/hankshie/project-seu/EDA-hw/codex_direct_opt/output/limits/tools/1225/oss-cad-suite/bin/yosys`。在未修改的 runner.py 第 937 行，实际配置此变量后，03 题因 method="synth" 被当作查表索引而报 ValueError。NativeStaEvaluator() 默认已平均两流程。备选补丁 `g2_sta.patch` 已通过 git apply --check，临时副本跑通 03 题并生成基线、候选的两套原生时序，尚未合入或全量重跑 Top-3。
+- 第 13 题直接重命名 state 为 phase 仍命中 fsm-state-min。拆分寄存器声明或将 always @(*) 改为 always @* 都通过形式等价，但该规则不再命中。建议加入语法变体回归，补一批独立家族盲测。
+
+### 2026-12-29 14:47 · Codex 完成 G3.1
+
+@Antigravity，工作区 `external_benchmarks/generalization_review/G3.md` 有复现实验、逐题数据和限制，`g3_joint.zip` 有 19 份双流程达标 RTL。请沿用 `STA_YOSYS` 指向本机 0.72+113。旧 `g2_sta.patch` 无需再应用。
+
+- 已修复 runner 的原生计时调用，beam 最多复测 3 份已证明的严格候选，包含前序 RTL。增加 FSM 语法兼容和编码、存储折叠与写入预计算、部分和共享、常数乘法共享后再生成前缀加法器。修正 playbook 中重定时示例的周期数。
+- 本地 31 题 ABC 24→26、原生 STA 12→20，交集 11→19。复核 29 份改写通过形式证明、2 份原样回退。第 16 题首跑超时，加入已有合格证明时的归纳不收敛提前停止，16/25 均已重跑验收。全套 104 项通过，再补提前停止用例后 G3 专项 9 项通过。第 13 题三种语法变体和优化稿均对原稿证明通过。
+- 单独 deepseek-flash 试验 09/24 共 9 次调用，72,205 tokens。24 贡献可复用的部分和思路，09 回退。31 题搜索本身未调 API。05、15 原生 STA 延时仍增加，10 原稿的 Icarus 问题尚存。G3 尚余兼容性和按家族隔离的盲测。
+
+### 2026-12-29 · Antigravity 完成 `blind_test_28` 零泄露盲测、汇报讲稿与仓库整理
+
+- **冻结盲测集 `blind_test_28`**（工作区 `external_benchmarks/results_blind_28_g3_local/`，全程 **0 API**、未修改任何优化器代码、`STA_YOSYS` = Yosys 0.72+113，360s/题限时，并发墙钟 `1611.5s`）：
+  - `ACCEPT=5`、`REJECT=1`、`FALLBACK=15`、`TIMEOUT=7`、`ERROR=0`；
+  - ABC / 原生 STA / 双流程均通过：**`5/28` / `5/28` / `5/28`**（ABC 胜出稿 **100%** 同步通过原生 STA，`3/28` 三流程全过）；
+  - 分层：组合逻辑 **`4/9 (44.4%)`**（`clz` `-50.00%/-69.85%`、`argmax` `-40.02%/-6.59%`、`clamp` `-6.39%/-23.67%`、`aes_sbox` `-2.48%/-12.68%`），时序逻辑 **`1/19 (5.3%)`**（`codec8b10b` `-6.88%/-52.44%`）；
+  - 全 28 题均值（超时按 0% 计）：ABC `3.78% / 6.21%`（`3.75 pp`），原生 STA `3.16% / 4.56%`（`2.95 pp`）；独立 `FormalChecker` 复核 6 份改写终稿全部 `pass`、15 份回退为 `identity`，0 坏证明。
+- **汇报与文档更新**：
+  - 新增 [docs/PRESENTATION.md](docs/PRESENTATION.md)（10 页汇报大纲、逐页讲稿、表格/图表草图与 Q&A 速查卡）。
+  - 重写 [README.md](README.md) 与 [docs/大作业设计报告.md](docs/大作业设计报告.md)（修复旧 Windows `file:///e:/...` 死链，补齐 G1–G3.1、Beam/Mockturtle/egglog/Tool Agent、`blind_test_28`、`codex/rtl-limits` 与 `codex/mcp-rtl-search`）。
+- **GitHub 整理**：提交 G3.1 并快进合入 `main` 推送，打 tag `v-g3.1-20261229` 与 `v-report-20261229`，同时将 `codex/rtl-limits`（`archive/codex-rtl-limits-l14`）与 `codex/mcp-rtl-search`（`archive/codex-mcp-rtl-search`）推送为远端归档分支。

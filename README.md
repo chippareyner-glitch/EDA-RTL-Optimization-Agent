@@ -1,21 +1,66 @@
 # EDA-RTL-Optimization-Agent
 
-全自动大模型辅助 Verilog RTL 闭环优化 Agent 系统（基于 **LangGraph** + **Yosys / ABC** + **Icarus Verilog**，融合华为 **RTLScout** `arXiv:2606.06530v3` 与 **Dr. RTL** `ICCAD'26` 核心思想）。
+全自动大模型辅助 Verilog / SystemVerilog RTL 闭环优化系统（基于 **LangGraph** + **Yosys / ABC** + **Mockturtle / egglog** + **Icarus Verilog**，融合华为 **RTLScout** `arXiv:2606.06530v3`、**Dr. RTL** `ICCAD'26` 与 **ASPEN** `MLCAD'25` 思想）。
+
+> **汇报与文档入口**：[逐页汇报大纲与讲稿](docs/PRESENTATION.md) · [大作业设计报告（完整技术与实验）](docs/大作业设计报告.md) · [任务看板](TASK_BOARD.md) · [交接日志](HANDOFF_LOG.md)
 
 ---
 
 ## 核心特性
 
-1. **四阶段跨层可组合流水线**（[src/workflow/runner.py](src/workflow/runner.py)）
-   - **Phase 1 — 通用源码级微架构重写**（[src/optimizer/local_rules.py](src/optimizer/local_rules.py)）：桶形移位器级序规范化、$2^k$ 计数器自然回卷、无多路器条件补码链、紧凑 MSB 指针译码、流水线操作数前置求和重定时。
-   - **Phase 2 & 3 — RTLIL 字级算术微架构探索**（[src/optimizer/rtlil_arith.py](src/optimizer/rtlil_arith.py)）：交换律受控加减器融合（`addsub-mux-share`）、裕度感知混合原生/Sklansky 借位减法树（`hybrid-cmp-sub`）、级联加法与 Sklansky 并行前缀树（`sklansky-arith` / `sklansky-level-opt`）。
-   - **Phase 4 — 四态污点隔离 ABC 深度综合**：静态分析并隔离显式 `'x'/'z'` 语义，仅对纯二值（2-State）核心子电路施加 `xsafe-share`、`xsafe-simple-gates`、`xsafe-deepsyn`、`xsafe-level-aig` 综合优化，100% 保护四态语义。
-   - **Hybrid — 大模型探索**：先完成本地优化，再用独立轮数预算让模型继续搜索。模型根据已验证的候选和对应的指标、关键路径以及上一轮失败原因生成修改。
+1. **跨层可组合优化流水线**（[src/workflow/runner.py](src/workflow/runner.py)）
+   - **Phase 1 — 通用源码级微架构重写**：[local_rules.py](src/optimizer/local_rules.py)、[fsm_min.py](src/optimizer/fsm_min.py)、[structural_rules.py](src/optimizer/structural_rules.py)（移位级序重组、$2^k$ 计数器自然回卷、条件补码链、紧凑 MSB 指针、两拍输入寄存器重定时、FSM 等价状态合并与重编码、分时存储折叠与写入预计算、跨分支部分和共享，以及经 Yosys SAT 验证的 ASPEN 规则）。
+   - **Phase 2 & 3 — RTLIL 字级算术与等式饱和**：[rtlil_arith.py](src/optimizer/rtlil_arith.py)、[mux_sharing.py](src/optimizer/mux_sharing.py)、[mcm_opt.py](src/optimizer/mcm_opt.py)、[egglog_eqsat.py](src/optimizer/egglog_eqsat.py) 及并行前缀/算术模块（交换律加减/宽 MUX 算子共享、奇数核 MCM DAG 共享、Sklansky/Brent-Kung/Kogge-Stone 前缀树、混合借位减法树、原生乘法识别与 `egglog` 等式饱和）。
+   - **Phase 4 & Beam Search — 四态污点隔离门级精炼**：[beam_search.py](src/optimizer/beam_search.py) + [mockturtle_opt.py](src/optimizer/mockturtle_opt.py)，仅对静态隔离出的纯二值（2-State）核心施加 `xsafe-*` ABC 与可选 `Mockturtle` 配方组合，严守显式 `'x'/'z'` 语义。
+   - **LLM 协同后端**：支持 `local`（0 API）、`deepseek`、`hybrid`（先本地再模型 + `strategy_planner.py` JSON 规划 + `post_polish`）和 `agent`（[tool_agent.py](src/optimizer/tool_agent.py) + [playbook.py](src/optimizer/playbook.py) + [experience.py](src/optimizer/experience.py) Dr. RTL 跨电路长期经验库）。
 
-2. **四级 Fail-Fast 验证金字塔与精准反例修复**
-   - **三路自适应形式化验证**（[src/tools/formal_checker.py](src/tools/formal_checker.py)、[yosys/equiv.ys](yosys/equiv.ys)）：纯二值组合 `&fraig -y` 扫除、精确四态 Miter SAT、时序 `clk2fflogic` 4 拍 BMC + `async2sync` $k$-归纳（自动识别 `$sdff` 复位寄存器）。
-   - **SAT/VCD 精确反例 Witness 提取**：自动抽取失败输入向量与 `gold vs opt` 输出对照，并在波形失败时附带 `[inputs@t=...]` 快照（[src/tools/equiv_checker.py](src/tools/equiv_checker.py)）。
-   - **毫秒级防线与局部补丁修补**：50ms `iverilog -t null` 语法探针 + 精准端口/参数差异提示 + `SEARCH/REPLACE` 局部补丁与轮内即时重试（[src/optimizer/opt_engine.py](src/optimizer/opt_engine.py)、[src/optimizer/reflector.py](src/optimizer/reflector.py)）。
+2. **四级 Fail-Fast 验证金字塔与跨流程稳健选稿**
+   - **多层等价验证**（[formal_checker.py](src/tools/formal_checker.py)、[equiv_checker.py](src/tools/equiv_checker.py)）：静态签名与 50ms `iverilog -t null` 探针 → 双随机种子四态 VCD 对齐比对 → 三路自适应形式证明（纯二值 `&fraig -y`、四态精确 Miter、保守 Dead-X 可达性监控器加速、$2^N$ 位并行 IEEE 1364 四态穷举、`clk2fflogic` + `async2sync` $k$-归纳），并在已有已证明严格种子时对反复不收敛的门级归纳提前停止。
+   - **双轨严格选稿与跨流程 Top-3 复测**：探索期保留最佳加权稿 `weighted_best`，交付期独立维护严格达标稿 `strict_best`（等价、面积严格下降且延时不增加）；配置 `STA_YOSYS` 后自动对前 3 个已证明严格候选（固定保留 1 席给前序未展平 RTL）复测 [NativeStaEvaluator](src/tools/sta_evaluator.py)（Yosys 0.72+113 双流程均值），优先交付双流程共同达标终稿。
+   - **参数化兼容性**：`_emit_inline_generate_netlist` 在默认参数保持单模块 `mods=1` 综合，非默认 `-P` 参数回退通用分支并通过 `chparam` 形式等价检查。
+
+---
+
+## 实验结果总览（按口径严格区分）
+
+> 严格通过 = 默认参数形式等价、面积严格下降、延时不增加。ABC 口径为 `Yosys 0.33 + Nangate45 + ABC stime -p`（含 FF 面积、无 SDC）；原生 STA 口径为 `Yosys 0.72+113 + cell33` 的 `synth` / `generic` 双流程算术均值。加权收益 = `0.5 × ΔArea% + 0.3 × ΔDelay%`（不含耗时与 Token）。
+
+### 1. 公开 8 题基准（Base: 4645.424 µm² / 7238.24 ps / depth 179）
+
+| 方案 | 评估口径 | API / Token | 严格通过 | 面积变化（均值） | 延时变化（均值） | 加权收益 | 原生 STA 复测 |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| Phase 25 本地引擎 | ABC `stime` | 0 | 8/8 | -9.59% (-5.41%) | -9.99% (-14.72%) | — | — |
+| **G2 本地 Beam** | ABC `stime` | 0 | **8/8** | **-11.60%** (-10.47%) | **-18.30%** (-24.46%) | **12.57 pp** | 6/8 (8.63 pp) |
+| **G2 Tool Agent** | ABC `stime` | `deepseek-flash` / 432,624 | **8/8** | **-20.40%** (-17.90%) | **-22.98%** (-32.73%) | **18.77 pp** | **7/8 (14.39 pp)** |
+| `codex/rtl-limits` (`l14_best`, 离线独立) | 原生 STA 双流程 | 0 dsapi | 7/8 (`case2` +1.79%) | 均值 **-17.40%** | 均值 **-37.31%** | **19.90 pp** | 28 配对 18.28~20.18 pp |
+
+> 注：早期 Phase 23 使用整数深度（LTP）口径，切换到真实延时 `ABC stime -p` 后 `local`/`hybrid` 延时反而退化 `+5.55%` / `+10.28%`。G2 Tool Agent 中 `case6`/`case8` 使用项目专用归纳验证 + 仿真复核通过。
+
+### 2. 外部 31 题开发集泛化演进（0 API 本地搜索）
+
+| 版本 | ABC 严格通过 | 原生 STA 严格通过 | **双流程均通过** | ABC / `synth` / `generic` 三过 | ABC 均值 A / D（中位 A） | 原生 STA 均值 A / D（中位 A） |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| G1 (`results_verified_31`) | 18/31 | 11/31 | 8/31 | — | 6.27% / 16.98% (0.38%) | 2.97% / 4.10% |
+| G2 (`v-g2-20261229`) | 24/31 | 12/31 | 11/31 | 8/31 | 11.54% / 17.83% (3.09%) | 9.97% / 3.83% (1.63%) |
+| **G3.1（当前 `main`）** | **26/31** | **20/31** | **19/31** | **15/31** | **18.71% / 21.38% (9.26%)** | **15.54% / 8.04% (5.60%)** |
+
+> 31 题已用于定位瓶颈与沉淀规则，属**开发集**（剔除 Icarus 编译缺陷题 `10_add3` 后分母为 30：ABC `25/30`、STA `20/30`、双过 `19/30`）。
+
+### 3. 家族隔离冻结盲测 `blind_test_28`（G3.1，0 API，零泄露）
+
+- **数据集**：28 题（9 组合 / 19 时序，16 参数化，7 `signed`，7 多模块），来源 `logikbench` (16)、`dr_rtl` (5)、`icrtl` (6)、`realbench_aes` (1)，严格按电路家族隔离；**测试前未修改任何优化器代码**（360s/题限时）。
+- **汇总**：`ACCEPT=5`、`REJECT=1`、`FALLBACK=15`、`TIMEOUT(360s)=7`、**`ERROR=0`**。
+  - ABC / 原生 STA / **双流程共同通过**：**`5/28` / `5/28` / `5/28`**（ABC 胜出稿 **100% 同步通过原生 STA**，`3/28` 三流程全过）。
+  - **分层表现**：组合逻辑 **`4/9 (44.4%)`**（`clz` `-50.00%/-69.85%`、`argmax` `-40.02%/-6.59%`、`clamp` `-6.39%/-23.67%`、`aes_sbox` `-2.48%/-12.68%`）；时序逻辑 **`1/19 (5.3%)`**（3 模块 `codec8b10b` `-6.88%/-52.44%`）。
+  - **安全性**：6 份改写终稿（含 `08_arbiter`）独立 `FormalChecker` 全部 `pass`，15 份回退与原稿逐字节一致（`identity`），**0 坏证明**。
+  - 全 28 题均值（超时按 0% 计）：ABC `3.78% / 6.21%`（`3.75 pp`），原生 STA `3.16% / 4.56%`（`2.95 pp`），中位数 `0.0% / 0.0%`。
+
+### 4. 专项消融与对照
+
+- **Dr. RTL 经验库 A/B/C 消融**（6 域外家族，`93,943` tokens）：通过轮次 **`44.4% (8/18)` → `55.6% (10/18)` → `66.7% (12/18)`**，耗时 **`-34.5%`**。
+- **精简版 ASPEN 规则验证与 LLM 自动发现**：种子 12 条（2 正收益、8 等价无收益、2 陷阱 SAT 拦截）；LLM 2 轮发现 `mul15` (`-58.80%`)、`mul7` (`-38.59%/-45.45%`)、`mul9` (`-21.93%`)、`mul10` (`-21.93%`)、`mul5` (`-21.53%`) 并拦截 3 条错误提案。
+- **Tool Agent 外部专项**：5 道外部题（`209,129` tok，无经验库）ABC **`2/5 → 4/5`**、STA **`0/5 → 2/5`**；Phase 44 自建 4 题（`330,994` tok，带经验库）ABC `4/4`（`17.97%/19.92%` vs 本地 `7.22%/10.87%`）。
+- **MCP 配方对照**（归档分支 `codex/mcp-rtl-search`）：`fixed` 7/8、`ai` 5/8、`guided` 7/8、`prior` **8/8**（`-9.63%/-7.37%`, `120.93s`, 0 tok）。
 
 ---
 
@@ -23,82 +68,72 @@
 
 ```text
 ├── src/
-│   ├── config.py                  # 全局配置（API / 超时 / 评分权重）
-│   ├── main.py                    # CLI 入口（支持 --backend local|deepseek|hybrid）
+│   ├── config.py                  # 全局配置（API / 超时 / 评分权重 / 开关）
+│   ├── main.py                    # CLI 入口（local | deepseek | hybrid | agent）
 │   ├── workflow/
-│   │   ├── runner.py              # LangGraph 四阶段闭环调度与 Fail-Fast 验证金字塔
-│   │   └── state.py               # 课程加权 PPA 判据、ElitePool 与经验记忆
+│   │   ├── runner.py              # LangGraph 闭环调度、Beam 衔接与跨流程复测
+│   │   └── state.py               # PPA 目标函数、strict/weighted 判据与 ElitePool
 │   ├── optimizer/
-│   │   ├── rtlil_arith.py         # 字级算术树重构与四态污点隔离 ABC 引擎
-│   │   ├── local_rules.py         # 通用源码级重写规则与多参数配置壳
-│   │   ├── opt_engine.py          # 候选生成、接口签名强校验与 SEARCH/REPLACE 补丁
-│   │   ├── reflector.py           # 失败分类归因与精简反例诊断
-│   │   └── llm_client.py          # OpenAI/Gemini/DeepSeek 兼容客户端与多模型降级链
-│   ├── prompts/
-│   │   └── expert_optimizer.py    # 关键路径感知与模式-策略提示词构建器
-│   ├── tools/
-│   │   ├── formal_checker.py      # 三路形式化等价检查器与 SAT Witness 解析
-│   │   ├── equiv_checker.py       # Icarus Verilog 仿真与四态 VCD 对齐比对器
-│   │   ├── synth_evaluator.py     # Nangate45 映射面积/逻辑深度/关键路径提取器
-│   │   └── yosys_runner.py        # Yosys 执行器（含源码行号报错定位）
-│   └── utils/
-│       ├── verilog_helper.py      # 端口/参数解析、差异定位与 50ms 语法探针
-│       └── report_writer.py       # Markdown & JSON 评测报告生成
-├── yosys/                         # Yosys 综合与形式验证脚本及 Nangate45 工艺库
-├── benchmarks/                    # 基准数据集与批量跑分脚本 run_benchmarks.py
-├── tests/                         # 46 项单元与集成回归测试
-└── docs/                          # 期末大作业设计方案报告
+│   │   ├── beam_search.py         # 并行多架构 Pareto Beam Search + Top-3 跨流程选稿
+│   │   ├── structural_rules.py    # 跨分支部分和共享与分时存储折叠/预计算 (G3.1)
+│   │   ├── fsm_min.py             # Mealy/Moore Hopcroft 状态合并与重编码
+│   │   ├── mcm_opt.py             # 多常数乘法移位加减 DAG 共享
+│   │   ├── mux_sharing.py         # 宽 MUX 加减/乘法算子共享
+│   │   ├── rtlil_arith.py         # 前缀树、借位减法树与四态污点隔离 ABC 引擎
+│   │   ├── mockturtle_opt.py      # 可选 EPFL mockturtle (aigverse) 算子封装
+│   │   ├── egglog_eqsat.py        # egglog 等式饱和算术优化
+│   │   ├── local_rules.py         # 源码级结构重写、ASPEN 规则接入与输入寄存器重定时
+│   │   ├── playbook.py            # 结构诊断与优化策略路由卡片库
+│   │   ├── tool_agent.py          # 工具调用型大模型 Agent 闭环
+│   │   ├── experience.py / experience_seed.py   # Dr. RTL 跨电路 SQLite 经验库
+│   │   ├── rule_dsl.py / rule_verifier.py / rule_engine.py / rule_discoverer.py  # 精简版 ASPEN
+│   │   ├── structure_analyzer.py / strategy_executor.py / strategy_planner.py    # 结构引导规划
+│   │   ├── opt_engine.py / reflector.py / llm_client.py                          # 生成、反例反思与 API 客户端
+│   │   └── accum_opt.py / carry_borrow.py / comb_div_opt.py / pipe_adder.py / radix_div_opt.py / round_opt.py / shift_decode.py / stack_opt.py
+│   ├── prompts/expert_optimizer.py
+│   ├── tools/                     # formal_checker, equiv_checker, synth_evaluator, sta_evaluator, yosys_runner
+│   └── utils/                     # verilog_helper, report_writer
+├── yosys/                         # synth.ys, equiv.ys, NangateOpenCellLibrary_typical.lib
+├── benchmarks/                    # 公开测试集与批量评测脚本
+├── tests/                         # 104 项单元/集成测试 + G3 专项回归
+└── docs/
+    ├── PRESENTATION.md            # 10 页汇报大纲与逐页讲稿
+    ├── 大作业设计报告.md          # 完整设计与实验报告
+    └── papers/                    # 参考论文资料
 ```
 
 ---
 
 ## 快速开始
 
-```powershell
-# 1. 配置环境变量（可选，local 模式无需 API Key）
-if (-not (Test-Path .env)) { Copy-Item .env.example .env }
+```bash
+# 1. 运行全量测试（104 项通过 + 9 项 G3 专项）
+.venv/bin/python -m unittest discover -s tests/unit -v
 
-# 2. 运行单元与集成回归测试
-.\.venv\Scripts\python.exe -m unittest discover -s tests -v
+# 2. 单题运行（推荐 local + --beam，0 API）
+.venv/bin/python -m src.main --public 3 --backend local --beam --out output/demo
 
-# 3. 运行单个用例（local / deepseek / hybrid）
-.\.venv\Scripts\python.exe -m src.main --public 3 --backend local --out output/demo
-.\.venv\Scripts\python.exe -m src.main --public 3 --backend hybrid --out output/demo_hybrid
+# 3. 启用双流程跨流程 Top-3 复测（需 OSS CAD Suite Yosys 0.72+113）
+STA_YOSYS=/path/to/oss-cad-suite/bin/yosys \
+  .venv/bin/python -m src.main --public 3 --backend local --beam --out output/demo_dual
 
-# 4. 运行 Public Cases 1~8 全量基准评测
-.\.venv\Scripts\python.exe benchmarks/run_benchmarks.py --backend local --out output/rtlscout_final
-# Linux / macOS 等价命令（需使用项目 .venv）
-.venv/bin/python -m unittest discover -s tests -v
-.venv/bin/python benchmarks/run_benchmarks.py --backend local --out output/linux_deepsyn_fix
+# 4. 接入 LLM（.env 配置 DEEPSEEK_API_KEY / DEEPSEEK_BASE_URL / DEEPSEEK_MODEL）
+.venv/bin/python -m src.main --public 3 --backend agent --evaluator abc --select-mode strict --out output/demo_agent
+.venv/bin/python -m src.main --public 3 --backend hybrid --model-rounds 2 --experience output/rtl_skills.sqlite3 --out output/demo_hybrid
+
+# 5. 公开集 1~8 批量评测
+.venv/bin/python benchmarks/run_benchmarks.py --backend local --out output/public_local
 ```
 
-### 接入 DeepSeek 与跨电路经验
-
-在项目的 `.env` 里配置课程提供的 `DEEPSEEK_API_KEY`、`DEEPSEEK_BASE_URL`、
-`DEEPSEEK_MODEL`。环境变量优先于 `.env`。切换服务商时，请同步更新这三项并清空旧服务商的
-`DEEPSEEK_FALLBACK_MODELS` 和 `DEEPSEEK_REASONING_EFFORT`。
-使用 DeepSeek 官方接口时，可配置 `DEEPSEEK_BASE_URL=https://api.deepseek.com` 和
-`DEEPSEEK_MODEL=deepseek-flash`。[DeepSeek API 文档](https://api-docs.deepseek.com/)
-
-```powershell
-.\.venv\Scripts\python.exe -m src.main --public 1 --backend hybrid --model-rounds 1 --token-limit 8000 --experience output/rtl_skills.sqlite3 --out output/deepseek_trial
-```
-
-`--rounds` 控制本地候选的数量，`--model-rounds` 控制混合模式额外的模型轮数。一轮内可以进行有限次修复。
-`--backend deepseek` 用 `--rounds` 控制整段搜索。混合模式在服务不可用或没有更好的模型方案时会保留
-已经通过验证的最佳结果。报告记录 `model_status`、`api_attempts`、Token 和每轮的验证结果。
-
-启用 `--experience` 后，模型可在候选中附带一条优化经验。候选经过等价验证、被接纳且相对自己的起点有
-面积或深度收益，同时另一项指标没有退化时，Agent 将经验写入指定的 SQLite 文件。对其他设计运行时，
-Agent 根据组合或时序类型和运算符匹配检索至多两条经验。经验作为提示，每次生成的 RTL 都走原有验证流程。
-报告的 `experience_used` 和 `experience_recorded` 分别记录检索与入库的经验编号。
+> 切换 API 服务商时请在 `.env` 中同步更新 `DEEPSEEK_API_KEY`、`DEEPSEEK_BASE_URL`、`DEEPSEEK_MODEL` 并清空旧服务商的 `DEEPSEEK_FALLBACK_MODELS`；DeepSeek 官方接口推荐 `DEEPSEEK_BASE_URL=https://api.deepseek.com`、`DEEPSEEK_MODEL=deepseek-flash`、`DEEPSEEK_REASONING_EFFORT=none`。
 
 ---
 
-## 公开测试集评测摘要（Public Cases 1~8, `local`）
+## 分支与版本标签导航
 
-- **Windows 归档（Phase 21，`local`）**：**8/8（100%）正收益**，总面积 `4531.310 → 3968.986 µm²`（**`-12.41%`**，均值 `-7.72%`），总逻辑深度 `154 → 143`（**`-7.14%`**，均值 `-7.84%`），耗时 `231.43s`；叠加 Phase 18 `case6` 混合突破后为 `4006.226 µm²`（旧基线）。
-- **Linux `Yosys 0.33` 最终 TA 口径实测（Phase 25 `output/phase25_sta_local_v2`，完整面积含 FF + `ABC stime -p` 真实延时 `ps`，0 API）**：**8/8（100%）STA & Demo 双 `ACCEPT`、0 退化**，总面积 `4645.424 →` **`4200.140 µm²`（`-9.59%`，均值 `-5.41%`）**，总真实延时 `7238.24 →` **`6515.44 ps`（`-9.99%`，均值 `-14.72%`）**，总深度 `179 → 140`（`556.63s`）；`case2/3/7` 参数覆盖与 `chparam` 形式等价 3/3 通过；5 组未见 OOD 变体（`addsubz_v3`/`mult8_e2`/`popcount3_v1`/`gcd_v4`/`gcd_v5`）全部 **5/5 STA & Demo 双 `ACCEPT`**。
-- **Linux `Yosys 0.33` Phase 24 阶段归档（0 API / 混合对照）**：`phase24_sta_local`（6/8 ACCEPT，总面积 `-8.34%`、真实延时 `-4.66%`）；`phase24_sta_hybrid`（`deepseek-flash`, `36,242` tokens，持平 6/8 ACCEPT）；`phase24_sta_local_v2`（8/8 ACCEPT，总面积 `4243.498 µm² (-8.65%)`、真实延时 `6672.91 ps (-7.81%)`）。
-- **Linux `Yosys 0.33` 旧深度口径对比（Phase 23，仅供参考，不约束真实 `delay_ps`）**：`phase23_local` 总面积 `-10.16%`（但真实延时 `+5.55%`）；`phase23_hybrid`（`deepseek-flash`, `44,439` tokens）总面积 `-12.92%`（但真实延时 `+10.28%`）。
-  > 不同 Yosys 版本的综合基线网表存在差异，请以同版本工具链下的前后对比为准。
+| 分支 / Tag | 说明 |
+| :--- | :--- |
+| `main`（`v-g3.1-20261229`, `v-report-20261229`） | 最新主交付系统（含 G3.1 跨流程选稿、结构 Pass、最新文档与汇报材料） |
+| `tuned/public-sopt`（`v-g2-20261229`） | G2/G3 开发迭代线 |
+| `codex/rtl-limits`（`archive/codex-rtl-limits-l14`） | 公开 8 题 `l14_best`（原生 STA 双流程 `19.90 pp`）离线极限探索归档 |
+| `codex/mcp-rtl-search`（`archive/codex-mcp-rtl-search`） | MCP stdio 四策略配方选择对照实验归档 |
