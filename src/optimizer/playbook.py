@@ -201,8 +201,8 @@ PLAYBOOK_CARDS: tuple[dict, ...] = (
         "title": "Input-register reduction retiming & balancing",
         "strategy": (
             "When pure delay registers `r_i <= in_i` (identical clock/reset, no other fanout) feed a registered combinational "
-            "reduction `out <= f(r_1, r_2, ...)`, move the combinational reduction before the output register (`out <= f(in_1, in_2, ...)`) "
-            "to remove redundant input FFs while keeping exact cycle latency."
+            "reduction `out <= f(r_1, r_2, ...)`, register the reduction first (`tmp <= f(in_1, in_2, ...)`) "
+            "and keep the output stage (`out <= tmp`). Reset tmp to the reduction of the original register reset values."
         ),
         "guard": "Confirm identical clock/reset/enable on all moved FFs and zero external reads of the removed intermediate registers.",
         "anti_pattern": "Do NOT change pipeline latency or move registers across asymmetric resets/enables.",

@@ -15,6 +15,7 @@ import json
 import os
 from pathlib import Path
 import re
+import subprocess
 
 from src.optimizer import mockturtle_opt
 from src.optimizer.rtlil_arith import ABC_DEEPSYN_RC, XSAFE_RECIPES, generate_rtlil_candidate
@@ -212,6 +213,48 @@ def select_pareto_beam(items: list[dict], baseline: dict, *, k: int = 4, selecti
     return picks
 
 
+def _pick_cross_flow(candidates, baseline, evaluate, work, limit, log):
+    """Rank proven ABC winners, retaining the best if secondary timing is unavailable."""
+    ordered = sorted(candidates, key=lambda c: ppa_cost(c["metrics"], baseline))
+    best = ordered[0]
+    # Reserve a slot for the best proven pre-beam architecture: a cheaper gate
+    # rewrite may have lost optimizations available to the second mapper.
+    prior = next((c for c in ordered if "seed" in c), None)
+    if prior is not None and limit >= 2 and prior not in ordered[:limit]:
+        ordered.remove(prior)
+        ordered.insert(limit - 1, prior)
+    errors = (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired)
+    try:
+        ref = evaluate(None, work / "base")
+    except errors as exc:
+        log["error"] = str(exc)[:240]
+        return best
+    if not ref:
+        log["error"] = "No secondary baseline"
+        return best
+    log.update(baseline=ref, checked=[], joint=False)
+    seen = set()
+    for c in ordered:
+        if len(seen) >= max(1, limit):
+            break
+        if c["path"] in seen:
+            continue
+        seen.add(c["path"])
+        rec = {"candidate": c["path"].relative_to(work.parent.parent).as_posix()}
+        log["checked"].append(rec)
+        try:
+            m = evaluate(c["path"], work / f"option_{len(seen)}")
+        except errors as exc:
+            rec["error"] = str(exc)[:240]
+            continue
+        rec["metrics"] = m
+        # Native STA's depth field is in ps, never compare it to a gate-count limit.
+        if m and is_strict_feasible(m, ref):
+            log.update(joint=True, selected=rec["candidate"])
+            return c
+    return best
+
+
 def run_pareto_beam(
     seeds: list[dict],
     original_source: str,
@@ -234,6 +277,8 @@ def run_pareto_beam(
     strict_incumbent: dict | None = None,
     secondary_eval_fn=None,
     secondary_top_k: int = 3,
+    verified_seeds=(),
+    secondary_log=None,
 ) -> tuple[dict | None, list[dict]]:
     """Run 2-layer parallel Pareto Beam Search; return `(verified_winner_or_None, log_records)`."""
     if not seeds:
@@ -345,7 +390,8 @@ def run_pareto_beam(
                 c for c in all_cands
                 if is_strict_feasible(c["metrics"], baseline, max_depth=max_depth)
                 and (
-                    strict_incumbent is None
+                    secondary_eval_fn is not None
+                    or strict_incumbent is None
                     or improves(c["metrics"], strict_incumbent, baseline, max_depth, selection_mode="strict")
                 )
             ],
@@ -375,6 +421,7 @@ def run_pareto_beam(
     bad_prefixes: set[str] = set()
     bad_mt_families: set[tuple[str, str]] = set()
     checked = 0
+    induction_failures = 0
     collect_limit = max(1, secondary_top_k) if (selection_mode == "strict" and secondary_eval_fn is not None) else 1
 
     for cand in candidates:
@@ -420,31 +467,32 @@ def run_pareto_beam(
             fallback_winner = cand
             records.append(rec)
             break
+        # Repeated inconclusive gate-level induction is expensive. Only stop
+        # when an already proven strict RTL result is available for re-ranking.
+        if (selection_mode == "strict" and secondary_eval_fn is not None and verified_seeds
+                and "induction did not converge" in str(sec_msg).lower()):
+            induction_failures += 1
+            if induction_failures >= 3:
+                rec["stop_reason"] = "repeated_inconclusive_induction"
+                records.append(rec)
+                break
         bad_prefixes.add(chain)
         if mt_key is not None:
             bad_mt_families.add(mt_key)
         records.append(rec)
 
     winner = fallback_winner
+    if selection_mode == "strict" and secondary_eval_fn is not None:
+        strict_winners.extend(verified_seeds)
     if strict_winners:
         winner = strict_winners[0]
-        if secondary_eval_fn is not None and len(strict_winners) >= 1:
-            try:
-                sec_dir = beam_root / "_cross_flow"
-                sec_dir.mkdir(parents=True, exist_ok=True)
-                sec_base = secondary_eval_fn(None, sec_dir / "base")
-                if sec_base:
-                    for cand in strict_winners:
-                        sec_m = secondary_eval_fn(cand["path"], sec_dir / cand["path"].parent.name)
-                        if sec_m and is_strict_feasible(sec_m, sec_base, max_depth=max_depth):
-                            winner = cand
-                            break
-            except (OSError, RuntimeError, ValueError):
-                pass
+        if secondary_eval_fn is not None:
+            winner = _pick_cross_flow(
+                strict_winners, baseline, secondary_eval_fn, beam_root / "_cross_flow",
+                secondary_top_k, secondary_log if secondary_log is not None else {},
+            )
         for rec in records:
-            if rec.get("candidate") == winner["path"].relative_to(run_dir).as_posix() and rec.get("verified"):
-                rec["accepted"] = True
-                break
+            rec["accepted"] = rec["candidate"] == winner["path"].relative_to(run_dir).as_posix() and rec["verified"]
 
     if winner is None and not records and all_cands:
         top = min(all_cands, key=lambda c: ppa_cost(c["metrics"], baseline))

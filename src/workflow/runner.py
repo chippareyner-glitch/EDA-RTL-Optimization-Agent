@@ -44,6 +44,7 @@ from src.workflow.state import (
 
 
 OBJECTIVE_CYCLE = ("area_and_delay", "area", "delay")
+_PREFIX_RULES = ("sklansky-arith", "kogge-stone-arith", "brent-kung-arith")
 
 
 def _read_critical_path(synth_folder):
@@ -266,8 +267,12 @@ def run_case(rtl, out, *, top=None, tb=None, backend="local", rounds=10,
             mode = RTLIL_ARITH_RULES[ctx["arith_idx"]]
             ctx["arith_idx"] += 1
             try:
+                # A shared constant-product network exposes adders absent from the input.
+                seed = ctx["working_source"]
+                if mode in _PREFIX_RULES:
+                    seed = ctx.get("mcm_elab") or seed
                 code = generate_rtlil_candidate(
-                    ctx["working_source"], source, top, mode, folder / f"gen_{mode}",
+                    seed, source, top, mode, folder / f"gen_{mode}",
                     elaboration_cache=elaboration_cache,
                 )
                 return mode, code, None
@@ -519,7 +524,13 @@ def run_case(rtl, out, *, top=None, tb=None, backend="local", rounds=10,
                     "prescreen_cp": {},
                     "message": diagnostic(exc),
                 }
-            if not improves(metrics, state["best"], state["baseline"], max_depth):
+            strict = is_strict_feasible(metrics, state["baseline"], max_depth=max_depth)
+            extra = strict and (
+                ctx["strict_best"] is None
+                or improves(metrics, ctx["strict_best"], state["baseline"], max_depth)
+                or (ctx.get("mcm_elab") and state["label"] in _PREFIX_RULES)
+            )
+            if not extra and not improves(metrics, state["best"], state["baseline"], max_depth):
                 return {
                     "verified": False,
                     "prescreen_metrics": metrics,
@@ -658,6 +669,8 @@ def run_case(rtl, out, *, top=None, tb=None, backend="local", rounds=10,
                 Path(candidate_path).read_text(encoding="utf-8"), top
             )
             if raw_cand:
+                if lbl == "mcm-share":
+                    ctx["mcm_elab"] = raw_cand
                 sd = _struct_digest(raw_cand)
                 if all(item["s_digest"] != sd for item in ctx["beam_seeds"]):
                     ctx["beam_seeds"].append({
@@ -894,6 +907,7 @@ def run_case(rtl, out, *, top=None, tb=None, backend="local", rounds=10,
         post_polish = _run_polish_pass(seeds, RTLIL_SYNTH_RULES, "post_polish", "post-polish")
 
     beam_polish = []
+    cross_flow = {}
     if beam and backend != "deepseek":
         from src.optimizer.beam_search import run_pareto_beam
 
@@ -934,21 +948,27 @@ def run_case(rtl, out, *, top=None, tb=None, backend="local", rounds=10,
         if os.environ.get("STA_YOSYS", "").strip() and Path(os.environ["STA_YOSYS"].strip()).is_file():
             from src.tools.sta_evaluator import NativeStaEvaluator
 
-            _sta_synth = NativeStaEvaluator(method="synth")
-            _sta_gen = NativeStaEvaluator(method="generic")
+            # NativeStaEvaluator already averages synth and generic with cell33 timing.
+            sta = NativeStaEvaluator()
 
             def _sec_eval(cand_path, work_dir):
                 target = gold if cand_path is None else cand_path
-                m1 = _sta_synth.evaluate(target, top, Path(work_dir) / "synth")
-                m2 = _sta_gen.evaluate(target, top, Path(work_dir) / "generic")
+                metrics = sta.evaluate(target, top, work_dir)
                 return {
-                    "area": (m1.area + m2.area) / 2.0,
-                    "delay_ps": (m1.delay_ps + m2.delay_ps) / 2.0,
-                    "depth": max(m1.depth, m2.depth),
+                    "area": metrics.area,
+                    "delay_ps": metrics.delay_ps,
+                    "depth": metrics.depth,
                 }
 
             sec_eval = _sec_eval
 
+        # Raw source rewrites can be safer across mappers than their gate-level descendants.
+        verified_seeds = [
+            {"path": run_dir / rec["candidate"], "metrics": rec["metrics"], "seed": rec["source"]}
+            for rec in [*state["history"], *deferred_polish, *post_polish]
+            if rec.get("verified") and rec.get("candidate")
+            and is_strict_feasible(rec.get("metrics"), state["baseline"], max_depth=max_depth)
+        ]
         beam_winner, beam_polish = run_pareto_beam(
             picked_seeds,
             source,
@@ -966,6 +986,8 @@ def run_case(rtl, out, *, top=None, tb=None, backend="local", rounds=10,
             use_mockturtle=use_mockturtle,
             strict_incumbent=ctx["strict_best"],
             secondary_eval_fn=sec_eval,
+            verified_seeds=verified_seeds,
+            secondary_log=cross_flow,
         )
         if beam_winner is not None:
             if is_strict_feasible(beam_winner["metrics"], state["baseline"], max_depth=max_depth) and (
@@ -1028,6 +1050,8 @@ def run_case(rtl, out, *, top=None, tb=None, backend="local", rounds=10,
         "deferred_polish": deferred_polish,
         "post_polish": post_polish,
         "beam_polish": beam_polish,
+        "cross_flow": cross_flow,
+        "selected_file": Path(state["path"]).relative_to(run_dir).as_posix(),
         "local_rounds": ctx["local_rounds"],
         "model_rounds": ctx["llm_calls"],
         "planner_rounds": ctx["planner_calls"],

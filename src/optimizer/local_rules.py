@@ -4,6 +4,8 @@ from pathlib import Path
 import re
 
 from src.utils.verilog_helper import IDENT, interface, uncomment
+from src.optimizer.fsm_min import minimize_fsm_states, recode_table
+from src.optimizer.structural_rules import factor_sum_pairs, fold_and_precompute, fold_cyclic_banks
 
 
 def negate_muxes(source, top):
@@ -480,10 +482,8 @@ def retime_input_regs(source, top):
     return code[: mod_m.start()] + new_body + code[mod_m.end() :]
 
 
-def fsm_state_min_rule(source, top):
-    from src.optimizer.fsm_min import minimize_fsm_states
-
-    return minimize_fsm_states(source, top)
+def recode_gray(source, top):
+    return recode_table(source, top, gray=True)
 
 
 def apply_verified_aspen_rules(source, top):
@@ -521,7 +521,12 @@ SOURCE_RULES = [
     ("natural-counter-wrap", natural_counter_wrap),
     ("gate-accumulator-input", gate_accumulation_input),
     ("factor-case-table", simplify_small_cases),
-    ("fsm-state-min", fsm_state_min_rule),
+    ("factor-sum-pairs", factor_sum_pairs),
+    ("fold-and-precompute", fold_and_precompute),
+    ("fold-cyclic-banks", fold_cyclic_banks),
+    ("fsm-state-min", minimize_fsm_states),
+    ("fsm-binary", recode_table),
+    ("fsm-gray", recode_gray),
     ("retime-input-regs", retime_input_regs),
     ("pipeline-partial-sums", pipeline_partial_sums),
     ("compact-msb-pointer", compact_msb_pointer_array),
