@@ -1,0 +1,30 @@
+[
+  {
+    "case": 2,
+    "original": "1d42362b0d09e1fc16e12aab9dfee39583fb9af141fc363710e35c959cc16873",
+    "candidate": "4148338ebe9699a031d34412001ed9e78c3343d3373e9daed1a3a60e4a36fc14",
+    "stimulus": "088b6c99e8243a583310563c9d5c5166992f83179f524107e5e9e46fabcf53d5",
+    "passed": true
+  },
+  {
+    "case": 5,
+    "original": "67067237d33fa00128ceb7f60c3139cc1daae46d5c4af1d3e0ba140e63846fa2",
+    "candidate": "b849ce16bfa47cba07b4cdaadf3008fe67319dc23f6b7d1bad47ec38508ce496",
+    "stimulus": "d491d732714410c43bf5217264667a96c202f61c358b2bbbbdb13728e2ba424d",
+    "passed": true
+  },
+  {
+    "case": 7,
+    "original": "78ddd3f77dac5c273a906698773f19087d4a915c0a003857137188da4c26b8cb",
+    "candidate": "12b060c668080b8cb5ff560ef869326e5248744e0794d9592ac733b10c30273f",
+    "stimulus": "9cd5adaf7d50a05be6818403d02bb3a68dd8a79daceece061d31587b437a7e4b",
+    "passed": true
+  },
+  {
+    "case": 8,
+    "original": "d0bb171e8b6b701ca34c40328e8ab1be03995b659726f9c98f88db00796918df",
+    "candidate": "3deb4499abd49c39d2903ac464984e3378a61af274bfdeb6a884f36d4e420711",
+    "stimulus": "3535148dc11ca9e194730ca00f3e8ff9bc894168f2018cdd4c48ce462ae55c18",
+    "passed": true
+  }
+]

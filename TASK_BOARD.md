@@ -148,3 +148,4 @@
 - [x] **L11** [关键路径与写回联合搜索](experiments/limits/sta/l11/README.md)及[四态候选检查](experiments/limits/sta/l11/smoke11.py)。固定双流程八题均值 19.364241，较 L10 提高 0.107607，3,171 份不同候选通过短测试，八题最终文件通过独立验证 [DONE: Codex]
 - [x] **L12** [移位反馈与局部进位优化](experiments/limits/sta/l12/README.md)及[逐组经验](experiments/limits/results/l12_lessons.json)。八题固定双流程均分 19.558734，较 L11 提高 0.194493。4,976 份源码完成四态短测，八题交付独立复验及 NativeStaEvaluator 复算通过 [DONE: Codex]
 - [x] **L13** [输出寄存极性与除法写回](experiments/limits/sta/l13/README.md)及[逐组经验](experiments/limits/results/l13_lessons.json)。固定双流程八题均分 19.639838，较 L12 提高 0.081104。所有交付通过独立验证和外部复算 [DONE: Codex]
+- [x] **L14** [高位差值选择、寄存器极性与进位复用](experiments/limits/sta/l14/README.md)及[逐组经验](experiments/limits/results/l14_lessons.json)。固定双流程八题均分 19.895872，较 L13 提高 0.256034。四题刷新，八题交付验证与外部复算通过 [DONE: Codex]
