@@ -1,0 +1,16 @@
+[
+  {
+    "case": 7,
+    "original": "78ddd3f77dac5c273a906698773f19087d4a915c0a003857137188da4c26b8cb",
+    "candidate": "6077b5de5396a7af60afa24755d0e60dcbc96c659b946dd93c63db39dfe2ffeb",
+    "stimulus": "9cd5adaf7d50a05be6818403d02bb3a68dd8a79daceece061d31587b437a7e4b",
+    "passed": true
+  },
+  {
+    "case": 8,
+    "original": "d0bb171e8b6b701ca34c40328e8ab1be03995b659726f9c98f88db00796918df",
+    "candidate": "20413f30feae02d6ba99900c3799b6986d4cdc75db9319ff92c023023233801a",
+    "stimulus": "3535148dc11ca9e194730ca00f3e8ff9bc894168f2018cdd4c48ce462ae55c18",
+    "passed": true
+  }
+]
